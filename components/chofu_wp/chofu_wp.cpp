@@ -1,5 +1,4 @@
 #include "chofu_wp.h"
-#include <cstring>
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
