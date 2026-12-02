@@ -149,6 +149,14 @@ class ChofuWP : public PollingComponent, public uart::UARTDevice {
   uint8_t frame_[40];        // Compleet frame vanaf 0x91
   uint8_t frame_len_{0};
   uint32_t last_byte_ms_{0}; // Tijdstip laatst ontvangen byte (lijn-stiltebewaking)
+
+  // Echo van ons eigen telegram: op de gangbare interfaces leest RX de eigen TX terug.
+  // Die bytes mogen nooit als begin van een WP-frame gelden - ook niet een 0x91 in
+  // onze CRC (verwarmen stand 7: 19 02 08 01 07 00 33 91).
+  uint8_t echo_buf_[16];
+  uint8_t echo_len_{0};
+  uint8_t echo_idx_{0};
+  void send_(const uint8_t *data, uint8_t len);
 };
 
 }  // namespace chofu_wp

@@ -1,4 +1,5 @@
 #include "chofu_wp.h"
+#include <cstring>
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -80,6 +81,18 @@ void ChofuWP::handle_rx_() {
 
     switch (rx_state_) {
       case WAIT_START:
+        // Eerst de echo van ons eigen telegram afvangen (byte voor byte, even lang als
+        // wat we zonden). Een 0x91 die precies de verwachte echobyte is, is dus GEEN
+        // framestart. Een verminkte echobyte (geen 0x91) slaan we ook over. Komt er een
+        // 0x91 die we niet verwachtten, dan begint de WP te praten (of deze interface
+        // leest geen echo terug: wij beginnen met 0x19) en geldt alles weer normaal.
+        if (echo_idx_ < echo_len_) {
+          if (b == echo_buf_[echo_idx_] || b != 0x91) {
+            echo_idx_++;
+            break;
+          }
+          echo_len_ = 0;
+        }
         if (b == 0x91) {
           rx_state_ = READ_HEADER;
           rx_hdr_idx_ = 0;
@@ -200,24 +213,34 @@ void ChofuWP::maybe_send_() {
 
   switch (telegram_count_) {
     case 0:
-      this->write_array(DATA0, sizeof(DATA0));
+      this->send_(DATA0, sizeof(DATA0));
       break;
     case 1:
-      this->write_array(DATA1, sizeof(DATA1));
+      this->send_(DATA1, sizeof(DATA1));
       break;
     case 2: {
       uint8_t data2[8];
       this->build_data2_(data2);
-      this->write_array(data2, sizeof(data2));
+      this->send_(data2, sizeof(data2));
       break;
     }
     case 3:
-      this->write_array(DATA3, sizeof(DATA3));
+      this->send_(DATA3, sizeof(DATA3));
       break;
   }
 
   telegram_count_ = (telegram_count_ + 1) % 4;
   prev_msg_sent_ms_ = now;
+}
+
+// Zend een telegram en onthoud het, zodat handle_rx_() de echo ervan kan herkennen.
+void ChofuWP::send_(const uint8_t *data, uint8_t len) {
+  this->write_array(data, len);
+  if (len > sizeof(echo_buf_))
+    len = sizeof(echo_buf_);
+  memcpy(echo_buf_, data, len);
+  echo_len_ = len;
+  echo_idx_ = 0;
 }
 
 // data2: 19 02 08 <modus> <stand> 00 <crc_hi> <crc_lo>
