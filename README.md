@@ -555,6 +555,11 @@ aurea-wp-666/
 
 **Bedrading eerst:** zie [WIRING.md](WIRING.md).
 
+**ESPHome 2026.10.0 of nieuwer.** Oudere versies missen iets wat `aurea_link2` (AVR-brug v2) gebruikt en gaven
+`AttributeError: module 'esphome.automation' has no attribute 'register_parented_action'`. De voorbeeld-yaml's
+hebben daarom `min_version: 2026.10.0`; met een oudere ESPHome krijg je een melding dat je moet bijwerken.
+In Home Assistant: werk de ESPHome Device Builder-add-on bij.
+
 Daarna kun je twee kanten op voor de ESP32. Kies er één als thuisbasis: beide
 kunnen OTA flashen, maar ze weten niets van elkaars wijzigingen.
 

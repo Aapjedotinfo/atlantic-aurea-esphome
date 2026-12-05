@@ -28,6 +28,9 @@ substitutions:
 esphome:
   name: ${name}
   friendly_name: ${friendly_name}
+  # Minimaal ESPHome 2026.10.0: aurea_link2 gebruikt automation.register_parented_action, dat er pas sinds
+  # 2026.10.0 in zit. Met een oudere versie stopt ESPHome nu met een duidelijke melding.
+  min_version: 2026.10.0
   # Het stand-plafond wordt bewaard (zie "Maximale stand warmtepomp"); na een
   # herstart moet het component dat ook weer weten.
   on_boot:

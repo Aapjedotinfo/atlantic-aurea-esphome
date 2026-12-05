@@ -36,6 +36,8 @@ substitutions:
 esphome:
   name: ${name}
   friendly_name: ${friendly_name}
+  # Minimaal ESPHome 2026.10.0, gelijk met aurea-wp.yaml (zie README, "Aan de slag").
+  min_version: 2026.10.0
 
 esp32:
   board: mhetesp32minikit
