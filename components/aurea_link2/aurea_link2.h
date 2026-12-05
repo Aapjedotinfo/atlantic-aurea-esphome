@@ -308,6 +308,9 @@ class AureaLink2 : public PollingComponent, public uart::UARTDevice {
 
   static const uint32_t LINK_TIMEOUT_MS = 15000;
   static const uint32_t TABEL_HERHAAL_MS = 3000;  // niet vaker dan dit een TABEL sturen
+  // Zo lang na het versturen hoort een ACK met het TABEL-volgnummer bij die TABEL. Het volgnummer is een byte
+  // en loopt rond: later kan een ander bericht (bv. een INJECT) hetzelfde nummer krijgen.
+  static const uint32_t TABEL_ACK_MS = 10000;
 
   // Ontvangst en zending
   Ontvanger rx_;
@@ -321,6 +324,7 @@ class AureaLink2 : public PollingComponent, public uart::UARTDevice {
   uint8_t rx_seq_{0};
   uint16_t missed_{0}, bad_crc_{0}, bad_len_{0};
   uint8_t tabel_seq_{0}, cmd_seq_{0}, inject_seq_{0};
+  bool tabel_ack_open_{false};  // een verstuurde TABEL wacht nog op zijn ACK
 
   // Tabel en tijden
   std::vector<RegelCfg> regels_;
