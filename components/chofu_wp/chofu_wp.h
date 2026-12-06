@@ -59,6 +59,8 @@ class ChofuWP : public PollingComponent, public uart::UARTDevice {
   float get_t_discharge() const { return t_discharge_; } // persgastemperatuur (ID2 byte 13, direct in graden)
   float get_t_water() const { return t_water_; }         // temperatuur waterzijde (ID2 byte 14, raw/2 - 41)
   float get_power() const { return wp_power_w_; }       // Vermogen (W), ID3 byte 10 x 25,6
+  // Ontdooien, afgeleid zoals de binary sensor "Ontdooien" in de YAML: verwarmen en de
+  // aanvoer meer dan 1 °C onder de retour, 30 s aan / 60 s af. Bijgehouden in elke modus.
   bool get_defrost() const { return defrost_; }
   bool get_running() const { return stand_ > 0; }
   bool get_comm_ok() const {
@@ -103,10 +105,19 @@ class ChofuWP : public PollingComponent, public uart::UARTDevice {
   void set_setpoint_slew(float c_per_min) { slew_c_per_min_ = c_per_min; }
 
   // ── Stooklijn (modus stooklijn en kamertemperatuur) ──
-  // Twee punten: de aanvoer bij -10 °C en bij +15 °C buiten, recht ertussen en
-  // daarbuiten vast. Boven de stookgrens is er geen warmtevraag.
+  // Punten: de aanvoer bij -10 °C en bij +15 °C buiten, en optioneel bij 0 en
+  // +10 °C (0 = niet gebruikt). Recht tussen de punten, daarbuiten vast. Met
+  // beide tussenpunten op 0 is het de oude rechte lijn. Boven de stookgrens is
+  // er geen warmtevraag.
   void set_curve_cold(float v) { curve_cold_ = v; }
   void set_curve_warm(float v) { curve_warm_ = v; }
+  void set_curve_0(float v) { curve_0_ = v < 0 ? 0 : v; }
+  void set_curve_10(float v) { curve_10_ = v < 0 ? 0 : v; }
+  // Bovengrens van het aanvoerdoel bij verwarmen ("Maximale aanvoer warmtepomp"),
+  // in elke modus behalve handmatig. Het punt bij -10 °C mag erboven liggen
+  // (steilere lijn); het doel wordt hier altijd op afgekapt. Standaard setpoint_max.
+  void set_supply_max(float v) { supply_max_ = v; }
+  float get_supply_max() const { return std::isnan(supply_max_) ? setpoint_max_ : fminf(supply_max_, setpoint_max_); }
   void set_heating_limit(float c) { heat_limit_ = c; }
   float get_curve_supply() const;  // Stooklijn bij de huidige buitentemperatuur
 
@@ -129,6 +140,21 @@ class ChofuWP : public PollingComponent, public uart::UARTDevice {
   void set_room_hyst_on(float k) { room_hyst_on_ = k; }
   // Minimale tijd tussen twee wisselingen van de kamervraag (ms, 0 = uit).
   void set_room_min_hold(uint32_t ms) { room_min_hold_ms_ = ms; }
+  // "Bij warme kamer" (alleen met "Uit als de kamer warm is" aan): false = uit,
+  // true = minimaal. Minimaal: boven doel + hyst_off op stand 1 blijven draaien,
+  // pas uit boven doel + 2x hyst_off (minstens doel + 0,5 °C). Weer gewoon
+  // regelen als de kamer hyst_on onder het doel zakt.
+  void set_room_warm_minimal(bool b) { room_warm_min_ = b; }
+  bool get_room_minimal() const { return room_minimal_; }
+
+  // ── Minder loeien bij de start (alleen modus stooklijn en kamertemperatuur) ──
+  // Basisstand per buitentemperatuur: punten bij +10, 0 en -10 °C (i = 0, 1, 2),
+  // recht ertussen, daarbuiten vast, afgerond. Alle drie 0 = uit. Vanuit
+  // stilstand gaat hij meteen naar de basisstand in plaats van via stand 1.
+  void set_base_point(uint8_t i, float v) { if (i < 3) base_pt_[i] = v < 0 ? 0 : v; }
+  int get_base_stand() const;
+  // Tijdens het ontdooien en zoveel minuten daarna niet opschakelen. 0 = uit.
+  void set_defrost_hold_min(float m) { defrost_hold_ms_ = m > 0 ? (uint32_t) (m * 60000.0f) : 0; }
   bool get_room_fresh() const;
   float get_room_temp() const { return room_temp_; }
 
@@ -224,6 +250,7 @@ class ChofuWP : public PollingComponent, public uart::UARTDevice {
   float avg_hist_(const float *h, uint8_t from, uint8_t n) const;
   float get_rise_() const;  // Stijging over 5 min; NaN = te weinig historie
   float get_rate_() const;  // Stijging per minuut van de gemiddelde aanvoer
+  void update_defrost_(uint32_t now);
   float avg_s_{0.0f};
   float lookahead_min_{0.0f};
   float rise_limit_{0.0f};
@@ -242,6 +269,8 @@ class ChofuWP : public PollingComponent, public uart::UARTDevice {
 
   // ── Stooklijn / kamertemperatuur ──
   float curve_cold_{50.0f}, curve_warm_{30.0f};
+  float curve_0_{0.0f}, curve_10_{0.0f};  // tussenpunten, 0 = niet gebruikt
+  float supply_max_{NAN};                 // NaN = setpoint_max_
   float heat_limit_{18.0f};
   float room_temp_{NAN};
   uint32_t room_ms_{0};
@@ -251,7 +280,10 @@ class ChofuWP : public PollingComponent, public uart::UARTDevice {
   float room_ki_{0.0f};
   float room_i_{0.0f};
   uint32_t room_i_ms_{0};
-  bool room_off_warm_{false};
+  // Standaard aan: voorbij het kamerdoel geen warmte meer. Een bewaarde schakelaar gaat voor.
+  bool room_off_warm_{true};
+  bool room_warm_min_{false};
+  bool room_minimal_{false};  // nu in "minimaal": warm genoeg, op stand 1
   // Hysterese rond het kamerdoel voor "uit als de kamer warm is": uit boven doel + off, aan onder doel - on.
   float room_hyst_off_{0.2f};
   float room_hyst_on_{0.2f};
@@ -259,6 +291,13 @@ class ChofuWP : public PollingComponent, public uart::UARTDevice {
   uint32_t room_demand_ms_{0};
   bool room_demand_{true};
   bool above_heat_limit_{false};
+
+  // ── Basisstand en ontdooien ──
+  float base_pt_[3]{0.0f, 0.0f, 0.0f};  // bij +10, 0, -10 °C
+  uint32_t defrost_hold_ms_{600000};
+  uint32_t defrost_end_ms_{0};
+  uint32_t defrost_cand_ms_{0};          // sinds wanneer de delta-T de andere kant op wijst
+  bool defrost_holding_{false};
 
   // ── Data uit de warmtepomp ──
   float t_supply_{NAN}, t_return_{NAN}, t_outside_{NAN};

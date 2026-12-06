@@ -423,6 +423,34 @@ lijn ertussen en daarbuiten vast. Grofweg 50 / 30 voor radiatoren, 35 / 25 voor
 vloerverwarming. Boven de **Stookgrens buiten** (18 °C) is er geen warmtevraag;
 weer aan als het 1 °C kouder is.
 
+- **Tussenpunten** *Stooklijn aanvoer bij 0 °C* en *bij +10 °C* (standaard 0 = niet
+  gebruikt) geven de lijn een knik, bijvoorbeeld 60 bij −10, 45 bij 0, 32 bij +10
+  en 28 bij +15. Met beide op 0 is het de oude rechte lijn.
+- Het punt bij **−10 °C mag tot 80 °C**, voor een steilere lijn. Het aanvoerdoel
+  wordt altijd afgekapt op **Maximale aanvoer warmtepomp** (en op 60 °C), in de
+  modi auto, stooklijn en kamertemperatuur. Handmatig en koelen niet.
+
+### Minder loeien bij de start (stooklijn en kamertemperatuur)
+
+Alleen in de modi **stooklijn** en **kamertemperatuur**. In **handmatig** (en
+auto) doet de unit precies de gevraagde stand; ook een stand die Home Assistant
+elke minuut schrijft wordt nooit tegengehouden.
+
+- **Basisstand bij +10 / 0 / −10 °C** (standaard alle drie 0 = uit): vanuit
+  stilstand meteen naar de basisstand in plaats van stap voor stap vanaf stand 1.
+  Recht tussen de punten, daarbuiten vast, afgerond. Voorbeeld 1 / 4 / 8.
+  Daarna regelt hij gewoon verder; de basisstand is geen ondergrens.
+- **Na ontdooien niet opschakelen** (standaard 10 min, 0 = uit): tijdens het
+  ontdooien en zoveel minuten daarna geen stand erbij. De aanvoer zakt bij
+  ontdooien tijdelijk en komt vanzelf terug; opschakelen daarop zette de stand
+  onnodig hoog. Ontdooien wordt afgeleid zoals *Ontdooien*: aanvoer meer dan
+  1 °C onder de retour terwijl de unit draait (30 s aan, 60 s af). Dit wordt in
+  elke modus bijgehouden, dus ook een ontdooiing vlak voor een overgang van
+  handmatig naar stooklijn (zie *Terugval als HA zwijgt*) telt mee.
+
+Met de standaardwaarden gedraagt de modus stooklijn zich als voorheen, op twee
+punten na: de klem op *Maximale aanvoer warmtepomp* en de ontdooipauze van 10 min.
+
 ### Kamertemperatuur
 
 De stooklijn, plus **Kamerinvloed** × (gewenst − gemeten): bij 4 °C/°C en een
@@ -431,7 +459,7 @@ desgewenst bij zetten:
 
 - **Kamer-nastelling** (standaard 0 = uit): telt per minuut wat aanvoer op zolang
   de kamer te koud is, zodat hij het doel ook echt haalt. Begin klein (0,1).
-- **Uit als de kamer warm is** (standaard uit): unit uit zodra de kamer *Kamer: uit boven doel*
+- **Uit als de kamer warm is** (standaard **aan** sinds deze versie; een al bewaarde stand blijft staan): unit uit zodra de kamer *Kamer: uit boven doel*
   (standaard 0,2 °C) boven het doel komt, weer aan als hij *Kamer: aan onder doel* (standaard 0,2 °C)
   eronder zakt. Beide los instelbaar, 0 tot 1 °C. *Kamer: minimale schakeltijd* (standaard 0 = uit, tot 120 min)
   houdt de gekozen toestand minstens zo lang vast, tegen pendelen door koken en apparaten. Staat deze uit, dan
@@ -439,6 +467,11 @@ desgewenst bij zetten:
   en blijft de aanvoer minimaal op 20 °C staan, ook als de kamer boven het doel zit (bijvoorbeeld bij een
   nachtverlaging). De unit draait dan in cycli: aan tot de aanvoer boven 20 °C komt, uit, en weer aan zodra
   hij eronder zakt. Wil je dat niet, zet deze optie dan aan, eventueel met een minimale schakeltijd van 15 tot 30 min.
+- **Bij warme kamer** (alleen met *Uit als de kamer warm is* aan): **uit** (standaard) of **minimaal**.
+  Minimaal: boven doel + *uit boven doel* blijft de unit op **stand 1** draaien in plaats van uit te gaan, en pas
+  boven doel + 2 × *uit boven doel* (minstens doel + 0,5 °C) gaat hij echt uit. Zakt de kamer onder doel −
+  *aan onder doel*, dan regelt hij weer gewoon. Liever doorstoken op de laagste stand dan pendelen of lang uit.
+  In minimaal is er voor de koppeling geen warmtevraag: de ketel blijft in rust. Geen basisstand in minimaal.
 
 Waar de kamertemperatuur vandaan komt:
 
@@ -486,7 +519,7 @@ Assistant zie je dezelfde namen.
 |---|---|
 | **Warmtepomp** | Setpoint aanvoer, Doel aanvoer, Regeling, Modus, Systeem, Handmatige stand, Aanvoer, Retour, Delta T, Buiten, Stand, Vermogen, Compressor, Actief, Ontdooien |
 | **Thermostaat** | Kamertemperatuur, Gewenste kamertemperatuur, Warmtevraag, Tapwatervraag, Thermostaat op afstand, Verbonden |
-| **Stooklijn en kamertemperatuur** | Kamertemperatuur extern, Gewenste kamertemperatuur extern, Kamertemperatuur ontvangen, Kamerinvloed, Kamer-nastelling, Uit als de kamer warm is, Kamer: uit boven doel, Kamer: aan onder doel, Kamer: minimale schakeltijd, Verlooptijd kamertemperatuur, Stooklijn aanvoer bij −10 / +15 °C, Stookgrens buiten, Stooklijn aanvoer |
+| **Stooklijn en kamertemperatuur** | Kamertemperatuur extern, Gewenste kamertemperatuur extern, Kamertemperatuur ontvangen, Kamerinvloed, Kamer-nastelling, Uit als de kamer warm is, Kamer: uit boven doel, Kamer: aan onder doel, Kamer: minimale schakeltijd, Bij warme kamer, Verlooptijd kamertemperatuur, Stooklijn aanvoer bij −10 / 0 / +10 / +15 °C, Stookgrens buiten, Na ontdooien niet opschakelen, Basisstand bij +10 / 0 / −10 °C, Stooklijn aanvoer (minimaal-yaml ook: Maximale aanvoer warmtepomp) |
 | **CV-ketel** | Keteltemperatuur, Ketelretour, Ketel delta T, Ketelmodulatie, Gevraagd ketelsetpoint, Setpoint naar de ketel, CV actief, Tapwater actief, Vlam, Ketelstoring, Verbonden, Ketelsetpoint zonder thermostaat, Waterdruk CV, Tapwatertemperatuur |
 | **Bijstookbeleid** | Thermostaat stuurt warmtepomp, Bijstook blokkeren, Bijstook geblokkeerd, Ketelsetpoint in rust, Tekort warmtepomp, Bijstookreden, Maximale aanvoer warmtepomp, Extra aanvoer boven de thermostaat, Wachttijd voor bijstook, Bijstook pas onder buitentemperatuur, Ketelsetpoint bij bijstook, Maximale ketelmodulatie, Comfort gaat voor gas besparen, WP-temperaturen tonen |
 | **Instellingen** | Koelen, Stap-interval, Stap-interval omlaag, Stopvertraging, Maximale stand warmtepomp, Vervaltijd stand-plafond, Delta-T-grens, Middeling aanvoer, Vooruitkijktijd aanvoer, Opschakelen pas onder stijging, Setpoint-oploop per minuut, Statuslampje |

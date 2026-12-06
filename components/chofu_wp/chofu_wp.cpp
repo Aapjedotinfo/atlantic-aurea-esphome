@@ -39,6 +39,9 @@ void ChofuWP::dump_config() {
                 dt_high_, max_stand_, (unsigned) (step_interval_ms_ / 1000));
   ESP_LOGCONFIG(TAG, "  Stooklijn: %.1f°C bij -10, %.1f°C bij +15, stookgrens %.1f°C", curve_cold_,
                 curve_warm_, heat_limit_);
+  if (curve_0_ > 0.0f || curve_10_ > 0.0f)
+    ESP_LOGCONFIG(TAG, "  Tussenpunten: %.1f°C bij 0, %.1f°C bij +10 (0 = niet gebruikt)", curve_0_, curve_10_);
+  ESP_LOGCONFIG(TAG, "  Maximale aanvoer: %.1f°C", get_supply_max());
   this->check_uart_settings(666);
 }
 
@@ -356,9 +359,55 @@ float ChofuWP::get_rate_() const {
 float ChofuWP::get_curve_supply() const {
   if (std::isnan(t_outside_))
     return NAN;
-  // Recht tussen (-10, curve_cold_) en (+15, curve_warm_), daarbuiten vast.
+  // Punten bij -10 en +15 °C, plus de tussenpunten bij 0 en +10 °C als die
+  // boven 0 staan. Recht tussen opeenvolgende punten, daarbuiten vast. Met
+  // beide tussenpunten op 0 is dit de oude rechte lijn.
   const float b = clamp(t_outside_, -10.0f, 15.0f);
-  return curve_cold_ + (curve_warm_ - curve_cold_) * (b + 10.0f) / 25.0f;
+  float xs[4], ys[4];
+  int n = 0;
+  xs[n] = -10.0f; ys[n++] = curve_cold_;
+  if (curve_0_ > 0.0f) { xs[n] = 0.0f; ys[n++] = curve_0_; }
+  if (curve_10_ > 0.0f) { xs[n] = 10.0f; ys[n++] = curve_10_; }
+  xs[n] = 15.0f; ys[n++] = curve_warm_;
+  for (int i = 1; i < n; i++) {
+    if (b <= xs[i])
+      return ys[i - 1] + (ys[i] - ys[i - 1]) * (b - xs[i - 1]) / (xs[i] - xs[i - 1]);
+  }
+  return ys[n - 1];
+}
+
+int ChofuWP::get_base_stand() const {
+  if (base_pt_[0] <= 0.0f && base_pt_[1] <= 0.0f && base_pt_[2] <= 0.0f)
+    return 0;
+  if (std::isnan(t_outside_))
+    return 0;
+  const float b = clamp(t_outside_, -10.0f, 10.0f);
+  const float v = b >= 0.0f ? base_pt_[1] + (base_pt_[0] - base_pt_[1]) * b / 10.0f
+                            : base_pt_[1] + (base_pt_[2] - base_pt_[1]) * (-b) / 10.0f;
+  return (int) lroundf(v);
+}
+
+// Ontdooien afleiden, net als de binary sensor "Ontdooien" in de YAML: bij ontdooien keert de
+// vierwegklep om en haalt de unit warmte UIT het water, dus de aanvoer zakt onder de retour.
+// Aan na 30 s met aanvoer meer dan 1 °C onder de retour, uit na 60 s zonder. Niet bij koelen,
+// en alleen met een stand boven 0: een stilstaande unit ontdooit niet, maar daar kan de aanvoer-
+// leiding wel sneller afkoelen dan de retour.
+void ChofuWP::update_defrost_(uint32_t now) {
+  const bool omgekeerd = !cooling_ && stand_ > 0 && !std::isnan(t_supply_) && !std::isnan(t_return_) &&
+                         (t_supply_ - t_return_) < -1.0f;
+  if (omgekeerd != defrost_) {
+    if (defrost_cand_ms_ == 0)
+      defrost_cand_ms_ = now == 0 ? 1 : now;
+    if (now - defrost_cand_ms_ >= (defrost_ ? 60000u : 30000u)) {
+      defrost_ = omgekeerd;
+      defrost_cand_ms_ = 0;
+      ESP_LOGI(TAG, "Ontdooien: %s", defrost_ ? "begonnen" : "klaar");
+    }
+  } else {
+    defrost_cand_ms_ = 0;
+  }
+  if (defrost_)
+    defrost_end_ms_ = now == 0 ? 1 : now;
 }
 
 bool ChofuWP::get_room_fresh() const {
@@ -369,7 +418,7 @@ float ChofuWP::target_supply_(uint32_t now) {
   if (mode_ == MODE_AUTO || cooling_) {
     // Koelen kent geen stooklijn: dan altijd het vaste setpoint.
     set_reason_(mode_ == MODE_AUTO ? "vast setpoint" : "koelen: vast setpoint");
-    return setpoint_;
+    return cooling_ ? setpoint_ : fminf(setpoint_, get_supply_max());
   }
 
   if (std::isnan(t_outside_)) {
@@ -387,16 +436,20 @@ float ChofuWP::target_supply_(uint32_t now) {
     return NAN;
   }
 
+  // Altijd geklemd op "Maximale aanvoer warmtepomp": het punt bij -10 °C mag
+  // erboven liggen voor een steilere lijn, het doel nooit.
+  const float smax = get_supply_max();
   const float curve = get_curve_supply();
   if (mode_ == MODE_CURVE) {
     set_reason_("stooklijn");
-    return curve;
+    return fminf(curve, smax);
   }
 
   // ── Kamertemperatuur ──
   if (!get_room_fresh()) {
     room_i_ = 0.0f;
     room_i_ms_ = 0;
+    room_minimal_ = false;
     set_reason_("kamertemperatuur ontbreekt of is verlopen - unit uit");
     return NAN;
   }
@@ -406,17 +459,33 @@ float ChofuWP::target_supply_(uint32_t now) {
     // Minimale schakeltijd: na een wisseling van vraag blijft die minstens zo lang staan, zodat
     // koken of apparaten in huis hem niet steeds aan en uit zetten. 0 = zoals voorheen.
     const bool vast_houden = room_min_hold_ms_ > 0 && room_demand_ms_ != 0 && (now - room_demand_ms_) < room_min_hold_ms_;
+    // Drie toestanden: vraag, minimaal (alleen met "Bij warme kamer: minimaal") en uit.
+    //   vraag    -> boven doel + hyst_off: minimaal, of zonder die keuze meteen uit
+    //   minimaal -> boven doel + 2x hyst_off (minstens doel + 0,5): uit
+    //   minimaal of uit -> onder doel - hyst_on: weer vraag
+    // Minimaal draait op stand 1: liever doorstoken op de laagste stand dan pendelen of lang uit.
+    const float uit_grens = room_warm_min_ ? fmaxf(2.0f * room_hyst_off_, 0.5f) : room_hyst_off_;
+    if (!room_warm_min_ && room_minimal_) {
+      room_minimal_ = false;  // keuze teruggezet naar "uit": dan ook echt uit
+      room_demand_ms_ = now;
+    }
     if (!vast_houden) {
       if (room_demand_ && fout < -room_hyst_off_) {
         room_demand_ = false;
+        room_minimal_ = room_warm_min_ && fout >= -uit_grens;
+        room_demand_ms_ = now;
+      } else if (room_minimal_ && fout < -uit_grens) {
+        room_minimal_ = false;
         room_demand_ms_ = now;
       } else if (!room_demand_ && fout > room_hyst_on_) {
         room_demand_ = true;
+        room_minimal_ = false;
         room_demand_ms_ = now;
       }
     }
   } else {
     room_demand_ = true;
+    room_minimal_ = false;
     room_demand_ms_ = 0;
   }
 
@@ -430,17 +499,17 @@ float ChofuWP::target_supply_(uint32_t now) {
     room_i_ms_ = now;
     const float zonder = curve + room_gain_ * fout + room_i_;
     // Niet verder oplopen als het doel al tegen een grens zit (anti-windup).
-    const bool vast = (fout > 0 && zonder >= setpoint_max_) || (fout < 0 && zonder <= HEAT_MIN_SUPPLY);
+    const bool vast = (fout > 0 && zonder >= smax) || (fout < 0 && zonder <= HEAT_MIN_SUPPLY);
     if (room_demand_ && !vast)
       room_i_ = clamp(room_i_ + room_ki_ * fout * minuten, ROOM_I_MIN, ROOM_I_MAX);
   }
 
   if (!room_demand_) {
-    set_reason_("kamer warm genoeg - unit uit");
+    set_reason_(room_minimal_ ? "kamer warm genoeg - minimaal op stand 1" : "kamer warm genoeg - unit uit");
     return NAN;
   }
   set_reason_("kamertemperatuur");
-  return clamp(curve + room_gain_ * fout + room_i_, HEAT_MIN_SUPPLY, setpoint_max_);
+  return clamp(curve + room_gain_ * fout + room_i_, HEAT_MIN_SUPPLY, fmaxf(smax, HEAT_MIN_SUPPLY));
 }
 
 void ChofuWP::run_control_() {
@@ -455,6 +524,10 @@ void ChofuWP::run_control_() {
       hist_cnt_++;
     hist_last_ms_ = now;
   }
+
+  // Ontdooien in elke modus volgen: een ontdooiing net voor de overgang van handmatig
+  // naar stooklijn (terugval als HA zwijgt) telt dan nog mee.
+  this->update_defrost_(now);
 
   // Master-schakelaar uit -> alles uit
   if (!system_on_) {
@@ -628,6 +701,31 @@ void ChofuWP::run_control_() {
     rise_holding_ = false;
   }
 
+  // ── Kamer warm, "minimaal": op stand 1 blijven draaien ──
+  // Het doel is dan NaN (geen vraag, de ketel blijft in rust); de stand gaat stap
+  // voor stap naar 1 en blijft daar. Geen basisstand en geen ontdooipauze nodig.
+  const bool minimaal = mode_ == MODE_ROOM && !cooling_ && room_minimal_ && std::isnan(sp);
+  if (minimaal) {
+    dir = stand_ > 1 ? -1 : (stand_ == 0 ? +1 : 0);
+    vroeg_remmen = false;
+    rise_holding_ = false;
+  }
+
+  // ── Na ontdooien: even niet opschakelen (alleen stooklijn en kamertemperatuur) ──
+  // Tijdens het ontdooien zakt de aanvoer tijdelijk en herstelt daarna vanzelf;
+  // opschakelen daarop zette de stand onnodig hoog. Handmatig en auto: ongemoeid.
+  const bool eigen_regeling = (mode_ == MODE_CURVE || mode_ == MODE_ROOM) && !cooling_;
+  const bool na_ontdooien = defrost_hold_ms_ > 0 && defrost_end_ms_ != 0 &&
+                            (defrost_ || (now - defrost_end_ms_) < defrost_hold_ms_);
+  if (eigen_regeling && dir > 0 && stand_ > 0 && na_ontdooien) {
+    if (!defrost_holding_)
+      ESP_LOGI(TAG, "AUTO: ontdooien (of net klaar) - stand %u vasthouden", stand_);
+    defrost_holding_ = true;
+    dir = 0;
+  } else {
+    defrost_holding_ = false;
+  }
+
   // ── Stap-modulatie: max ±1 stand per step_interval (niet volgas) ──
   // Uitzondering: van stilstand naar stand 1 hoeft hoogstens 60 s te wachten.
   // Met een lange interval (bv. 300 s) zou hij anders tot vijf minuten stil
@@ -640,10 +738,20 @@ void ChofuWP::run_control_() {
     wacht = down_interval_ms_;
   if (dir != 0 && (now - last_step_ms_) >= wacht) {
     int ns = clamp((int) stand_ + dir, 0, (int) max_stand_);
+    // Basisstand: vanuit stilstand meteen daarheen in plaats van via stand 1
+    // (alleen stooklijn en kamertemperatuur, niet in "minimaal").
+    const int basis = eigen_regeling && !minimaal ? get_base_stand() : 0;
+    const bool naar_basis = dir > 0 && stand_ == 0 && basis > 1;
+    if (naar_basis)
+      ns = clamp(basis, 1, (int) max_stand_);
     if ((uint8_t) ns != stand_) {
       stand_ = (uint8_t) ns;
       last_step_ms_ = now;
-      if (std::isnan(sp))
+      if (minimaal)
+        ESP_LOGI(TAG, "AUTO: kamer warm genoeg, minimaal -> stand %u", stand_);
+      else if (naar_basis)
+        ESP_LOGI(TAG, "AUTO: start vanuit stilstand, buiten %.1f -> direct naar basisstand %u", t_outside_, stand_);
+      else if (std::isnan(sp))
         ESP_LOGI(TAG, "AUTO: geen vraag (%s) -> stand %u", reason_, stand_);
       else if (vroeg_remmen)
         ESP_LOGI(TAG, "AUTO: aanvoer %.1f/%.1f stijgt %.1f/min, verwacht %.1f over %.1f min -> eerder terug naar %u",
@@ -694,6 +802,7 @@ void ChofuWP::set_mode(Mode m) {
   room_i_ = 0.0f;      // De nastelling begint bij elke modewissel opnieuw
   room_i_ms_ = 0;
   room_demand_ = true;
+  room_minimal_ = false;
   static const char *const NAMEN[] = {"auto (vast setpoint)", "stooklijn", "kamertemperatuur", "handmatig"};
   ESP_LOGI(TAG, "Modus: %s", NAMEN[m]);
 }

@@ -281,6 +281,29 @@ script:
           id(wp)->set_system_on(id(sw_systeem)->state);
 
 select:
+  # Wat er gebeurt als de kamer warm genoeg is (alleen modus kamertemperatuur,
+  # en alleen met "Uit als de kamer warm is" aan):
+  #   uit       uit boven doel + "uit boven doel", weer aan onder doel - "aan onder doel".
+  #   minimaal  boven doel + "uit boven doel" op stand 1 blijven draaien; pas uit
+  #             boven doel + 2x "uit boven doel" (minstens doel + 0,5 °C). Weer
+  #             gewoon regelen onder doel - "aan onder doel". Liever doorstoken op
+  #             de laagste stand dan pendelen of lang uit.
+  - platform: template
+    name: "Bij warme kamer"
+    id: sel_warme_kamer
+    options: ["uit", "minimaal"]
+    initial_option: "uit"
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    icon: mdi:home-thermometer-outline
+    on_value:
+      then:
+        - lambda: 'id(wp)->set_room_warm_minimal(x == "minimaal");'
+    web_server:
+      sorting_group_id: grp_stooklijn
+      sorting_weight: 6.05
+
   - platform: template
     name: "Modus"
     id: sel_modus
@@ -597,14 +620,17 @@ number:
       sorting_group_id: grp_stooklijn
       sorting_weight: 7
 
-  # De stooklijn: twee punten, recht ertussen, daarbuiten vast.
+  # De stooklijn: twee punten (plus optionele tussenpunten bij 0 en +10 °C),
+  # recht ertussen, daarbuiten vast.
   # Radiatoren: grofweg 50-55 bij -10 en 30-35 bij +15.
   # Vloerverwarming: grofweg 35 bij -10 en 25 bij +15.
+  # Het punt bij -10 mag tot 80 voor een steilere lijn; het aanvoerdoel blijft
+  # altijd begrensd door "Maximale aanvoer warmtepomp" (en 60).
   - platform: template
     name: "Stooklijn aanvoer bij -10 °C"
     id: n_curve_cold
     min_value: 20
-    max_value: 60
+    max_value: 80
     step: 0.5
     initial_value: 50
     optimistic: true
@@ -640,6 +666,49 @@ number:
       sorting_group_id: grp_stooklijn
       sorting_weight: 11
 
+  # Optionele tussenpunten van de stooklijn bij 0 en +10 °C, voor een knik in de
+  # rechte lijn. Op 0 = niet gebruikt; met beide op 0 de oude rechte lijn.
+  # Voorbeeld radiatoren met knik: 60 bij -10, 45 bij 0, 32 bij +10, 28 bij +15.
+  - platform: template
+    name: "Stooklijn aanvoer bij 0 °C"
+    id: n_curve_0
+    min_value: 0
+    max_value: 80
+    step: 0.5
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+    unit_of_measurement: "°C"
+    mode: box
+    icon: mdi:thermometer
+    entity_category: config
+    on_value:
+      then:
+        - lambda: 'id(wp)->set_curve_0(x);'
+    web_server:
+      sorting_group_id: grp_stooklijn
+      sorting_weight: 10.1
+
+  - platform: template
+    name: "Stooklijn aanvoer bij +10 °C"
+    id: n_curve_10
+    min_value: 0
+    max_value: 80
+    step: 0.5
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+    unit_of_measurement: "°C"
+    mode: box
+    icon: mdi:thermometer
+    entity_category: config
+    on_value:
+      then:
+        - lambda: 'id(wp)->set_curve_10(x);'
+    web_server:
+      sorting_group_id: grp_stooklijn
+      sorting_weight: 10.2
+
   # Boven deze buitentemperatuur geen warmtevraag (zomerstand). Weer aan als
   # het 1 °C kouder is.
   - platform: template
@@ -661,6 +730,115 @@ number:
     web_server:
       sorting_group_id: grp_stooklijn
       sorting_weight: 12
+
+  # Bovengrens van het aanvoerdoel bij verwarmen, ook in de modi stooklijn en
+  # kamertemperatuur. Het punt bij -10 °C mag erboven liggen (steilere lijn);
+  # het doel wordt hier altijd op afgekapt. Handmatig: niet van toepassing.
+  - platform: template
+    name: "Maximale aanvoer warmtepomp"
+    id: n_wp_plafond
+    min_value: 20
+    max_value: 60
+    step: 1
+    initial_value: 60
+    optimistic: true
+    restore_value: true
+    unit_of_measurement: "°C"
+    mode: box
+    icon: mdi:thermometer-chevron-up
+    entity_category: config
+    on_value:
+      then:
+        - lambda: 'id(wp)->set_supply_max(x);'
+    web_server:
+      sorting_group_id: grp_stooklijn
+      sorting_weight: 12.5
+
+  # ── Minder loeien bij de start (alleen modus stooklijn en kamertemperatuur) ──
+  # Handmatig en auto blijven ongemoeid: daar telt alleen de gevraagde stand.
+
+  # Tijdens het ontdooien en zoveel minuten daarna niet opschakelen: de aanvoer
+  # zakt dan even en komt vanzelf terug. 0 = uit.
+  - platform: template
+    name: "Na ontdooien niet opschakelen"
+    id: n_defrost_hold
+    min_value: 0
+    max_value: 30
+    step: 1
+    initial_value: 10
+    optimistic: true
+    restore_value: true
+    unit_of_measurement: "min"
+    mode: box
+    icon: mdi:snowflake-melt
+    entity_category: config
+    on_value:
+      then:
+        - lambda: 'id(wp)->set_defrost_hold_min(x);'
+    web_server:
+      sorting_group_id: grp_stooklijn
+      sorting_weight: 13
+
+  # Basisstand per buitentemperatuur: vanuit stilstand meteen naar deze stand in
+  # plaats van via stand 1 stap voor stap omhoog. Recht tussen de punten,
+  # daarbuiten vast, afgerond. Alle drie 0 = uit (standaard).
+  # Voorbeeld: 1 bij +10, 4 bij 0, 8 bij -10 °C.
+  - platform: template
+    name: "Basisstand bij +10 °C"
+    id: n_base_0
+    min_value: 0
+    max_value: 10
+    step: 1
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+    mode: box
+    icon: mdi:stairs
+    entity_category: config
+    on_value:
+      then:
+        - lambda: 'id(wp)->set_base_point(0, x);'
+    web_server:
+      sorting_group_id: grp_stooklijn
+      sorting_weight: 14
+
+  - platform: template
+    name: "Basisstand bij 0 °C"
+    id: n_base_1
+    min_value: 0
+    max_value: 10
+    step: 1
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+    mode: box
+    icon: mdi:stairs
+    entity_category: config
+    on_value:
+      then:
+        - lambda: 'id(wp)->set_base_point(1, x);'
+    web_server:
+      sorting_group_id: grp_stooklijn
+      sorting_weight: 14.1
+
+  - platform: template
+    name: "Basisstand bij -10 °C"
+    id: n_base_2
+    min_value: 0
+    max_value: 10
+    step: 1
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+    mode: box
+    icon: mdi:stairs
+    entity_category: config
+    on_value:
+      then:
+        - lambda: 'id(wp)->set_base_point(2, x);'
+    web_server:
+      sorting_group_id: grp_stooklijn
+      sorting_weight: 14.2
 
   # ── Instellingen van de regeling ──
 
@@ -931,12 +1109,13 @@ switch:
       sorting_weight: 5
 
   # Kamertemperatuur: unit uit zodra de kamer 0,2 °C boven het doel komt, weer aan
-  # als hij 0,2 °C eronder zakt. Uit = de stooklijn blijft altijd gelden en
-  # alleen de kamerinvloed schuift hem op (zoals een Anna).
+  # als hij 0,2 °C eronder zakt (of eerst minimaal, zie "Bij warme kamer"). Uit =
+  # de stooklijn blijft altijd gelden en alleen de kamerinvloed schuift hem op
+  # (zoals een Anna). Standaard aan; een bewaarde stand blijft gewoon staan.
   - platform: template
     name: "Uit als de kamer warm is"
     optimistic: true
-    restore_mode: RESTORE_DEFAULT_OFF
+    restore_mode: RESTORE_DEFAULT_ON
     entity_category: config
     icon: mdi:home-thermometer
     turn_on_action:
