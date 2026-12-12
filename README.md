@@ -446,7 +446,7 @@ elke minuut schrijft wordt nooit tegengehouden.
   onnodig hoog. Ontdooien wordt afgeleid zoals *Ontdooien*: aanvoer meer dan
   1 °C onder de retour terwijl de unit draait (30 s aan, 60 s af). Dit wordt in
   elke modus bijgehouden, dus ook een ontdooiing vlak voor een overgang van
-  handmatig naar stooklijn (zie *Terugval als HA zwijgt*) telt mee.
+  handmatig naar stooklijn telt mee.
 
 Met de standaardwaarden gedraagt de modus stooklijn zich als voorheen, op twee
 punten na: de klem op *Maximale aanvoer warmtepomp* en de ontdooipauze van 10 min.

@@ -526,7 +526,7 @@ void ChofuWP::run_control_() {
   }
 
   // Ontdooien in elke modus volgen: een ontdooiing net voor de overgang van handmatig
-  // naar stooklijn (terugval als HA zwijgt) telt dan nog mee.
+  // naar stooklijn telt dan nog mee.
   this->update_defrost_(now);
 
   // Master-schakelaar uit -> alles uit
