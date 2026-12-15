@@ -363,7 +363,8 @@ warmtevraag is; de thermostaat is dan niet nodig.
 
 ### Van doel naar stand
 
-Op basis van de aanvoerfout én de **delta-T** (aanvoer − retour):
+Op basis van de aanvoerfout én de **delta-T** (aanvoer − retour). "Rond doel"
+is binnen de *Dode zone aanvoer* (standaard ±0,3 °C):
 
 | Aanvoer t.o.v. doel | Delta-T | Actie |
 |---|---|---|
@@ -390,7 +391,13 @@ van nature hoog, en dan nóg meer vermogen geven zou overschieten. Daarbovenop:
   De regeling kijkt daarom naar het gemiddelde over 120 s, niet naar één meting.
 - **Vooruitkijken**: bij stand 3-4 stijgt de aanvoer 1-2 °C per minuut. De
   regeling beoordeelt de aanvoer zoals hij over 2 minuten verwacht wordt: komt
-  hij er vanzelf, dan geen stand erbij; schiet hij ruim door, dan eerder terug.
+  hij er vanzelf, dan geen stand erbij; schiet hij meer dan de *Remgrens
+  vooruitkijken* (standaard 1 °C, nooit minder dan de dode zone) door, dan
+  eerder terug.
+- **Dode zone**: ligt de warmtevraag tussen twee standen in, dan wisselt hij
+  daartussen zodra de aanvoer van de ene stand net buiten de zone valt. Bij
+  vloerverwarming mag de zone ruimer (0,5-1,0 °C): de kamerregeling vangt een
+  paar tiendes aanvoer op, en de compressor wisselt veel minder vaak.
 - **Niet opschakelen zolang de aanvoer nog stijgt** (> 1 °C in 5 min): de vorige
   stap werkt dan nog door.
 - **Setpoint-oploop**: het doel schuift hooguit 1 °C per minuut omhoog; omlaag
@@ -489,7 +496,7 @@ Assistant zie je dezelfde namen.
 | **Stooklijn en kamertemperatuur** | Kamertemperatuur extern, Gewenste kamertemperatuur extern, Kamertemperatuur ontvangen, Kamerinvloed, Kamer-nastelling, Uit als de kamer warm is, Kamer: uit boven doel, Kamer: aan onder doel, Kamer: minimale schakeltijd, Verlooptijd kamertemperatuur, Stooklijn aanvoer bij −10 / +15 °C, Stookgrens buiten, Stooklijn aanvoer |
 | **CV-ketel** | Keteltemperatuur, Ketelretour, Ketel delta T, Ketelmodulatie, Gevraagd ketelsetpoint, Setpoint naar de ketel, CV actief, Tapwater actief, Vlam, Ketelstoring, Verbonden, Ketelsetpoint zonder thermostaat, Waterdruk CV, Tapwatertemperatuur |
 | **Bijstookbeleid** | Thermostaat stuurt warmtepomp, Bijstook blokkeren, Bijstook geblokkeerd, Ketelsetpoint in rust, Tekort warmtepomp, Bijstookreden, Maximale aanvoer warmtepomp, Extra aanvoer boven de thermostaat, Wachttijd voor bijstook, Bijstook pas onder buitentemperatuur, Ketelsetpoint bij bijstook, Maximale ketelmodulatie, Comfort gaat voor gas besparen, WP-temperaturen tonen |
-| **Instellingen** | Koelen, Stap-interval, Stap-interval omlaag, Stopvertraging, Maximale stand warmtepomp, Vervaltijd stand-plafond, Delta-T-grens, Middeling aanvoer, Vooruitkijktijd aanvoer, Opschakelen pas onder stijging, Setpoint-oploop per minuut, Statuslampje |
+| **Instellingen** | Koelen, Stap-interval, Stap-interval omlaag, Dode zone aanvoer, Remgrens vooruitkijken, Stopvertraging, Maximale stand warmtepomp, Vervaltijd stand-plafond, Delta-T-grens, Middeling aanvoer, Vooruitkijktijd aanvoer, Opschakelen pas onder stijging, Setpoint-oploop per minuut, Statuslampje |
 | **Diagnose** | Brug verbonden, Brug herstarts, Brug gemiste berichten, Communicatie, Noodbrug aangetrokken, Keteltype (dipswitch), CV-only-schakelaar, Testknop, OT Data-ID's gezien, Debug frames |
 | **Apparaat** | Restart, Uptime, WiFi Signal |
 

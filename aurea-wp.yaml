@@ -966,6 +966,53 @@ number:
       sorting_group_id: grp_instellingen
       sorting_weight: 2
 
+  # Dode zone rond het aanvoer-doel: binnen doel +/- deze waarde blijft de stand
+  # staan. Ligt de vraag tussen twee standen in, dan wisselt hij daartussen zodra
+  # de aanvoer van de ene stand net buiten de zone valt. Bij vloerverwarming kan
+  # deze ruimer (0.5-1.0): de kamerregeling corrigeert een paar tiendes aanvoer.
+  - platform: template
+    name: "Dode zone aanvoer"
+    id: n_deadband
+    min_value: 0.1
+    max_value: 2.0
+    step: 0.1
+    initial_value: 0.3
+    optimistic: true
+    restore_value: true
+    unit_of_measurement: "°C"
+    mode: box
+    icon: mdi:arrow-expand-horizontal
+    entity_category: config
+    on_value:
+      then:
+        - lambda: 'id(wp)->set_deadband(x);'
+    web_server:
+      sorting_group_id: grp_instellingen
+      sorting_weight: 2
+
+  # Vooruitkijken: eerder een stand terug als de verwachte aanvoer (over de
+  # vooruitkijktijd) meer dan dit boven het doel uitkomt. Wordt nooit kleiner
+  # dan de dode zone gebruikt.
+  - platform: template
+    name: "Remgrens vooruitkijken"
+    id: n_brake_overshoot
+    min_value: 0.3
+    max_value: 3.0
+    step: 0.1
+    initial_value: 1.0
+    optimistic: true
+    restore_value: true
+    unit_of_measurement: "°C"
+    mode: box
+    icon: mdi:car-brake-alert
+    entity_category: config
+    on_value:
+      then:
+        - lambda: 'id(wp)->set_brake_overshoot(x);'
+    web_server:
+      sorting_group_id: grp_instellingen
+      sorting_weight: 2
+
   # Onder het setpoint niet opschakelen boven deze delta T, rond het setpoint
   # terugschakelen erboven. Een grote delta T is prima zolang de warmte kwijt
   # kan; hoog zetten (bv. 20) = praktisch uit.

@@ -95,6 +95,10 @@ class ChofuWP : public PollingComponent, public uart::UARTDevice {
   // Terugschakelen boven stand 1 hoeft niet de volle stap-interval te wachten:
   // omlaag is de veilige kant. 0 = dezelfde interval als omhoog.
   void set_down_interval(uint32_t ms) { down_interval_ms_ = ms; }
+  void set_deadband(float c) { deadband_ = c; }
+  // Vooruitkijken: pas eerder terugschakelen als de verwachte aanvoer zoveel graden boven het
+  // doel uitkomt. Nooit kleiner dan de dode zone (anders remt hij binnen de zone).
+  void set_brake_overshoot(float c) { brake_overshoot_ = c; }
   // Stand 1 -> 0 met warmtevraag: eerst zo lang achter elkaar willen, en niet voorspeld dat hij terug moet.
   void set_stop_delay(uint32_t ms) { stop_delay_ms_ = ms; }
   // Het doel schuift hooguit zoveel °C per minuut naar MEER vraag toe; minder
@@ -168,9 +172,6 @@ class ChofuWP : public PollingComponent, public uart::UARTDevice {
   // Harde botsingsbescherming: bij 666 baud duurt één byte ~15 ms, dus 40 ms
   // stilte op de lijn betekent gegarandeerd dat de WP klaar is met zenden.
   static const uint32_t LINE_IDLE_MS = 40;
-  // Vooruitkijken: pas eerder terugschakelen als de verwachte aanvoer zoveel
-  // graden boven het setpoint uitkomt.
-  static constexpr float BRAKE_OVERSHOOT_K = 1.0f;
   // Grenzen van de kamer-nastelling (°C aanvoer).
   static constexpr float ROOM_I_MIN = -8.0f, ROOM_I_MAX = 12.0f;
   // Ondergrens van een doel uit stooklijn of kamertemperatuur: kouder water
@@ -229,6 +230,8 @@ class ChofuWP : public PollingComponent, public uart::UARTDevice {
   float rise_limit_{0.0f};
   bool rise_holding_{false};
   uint32_t down_interval_ms_{0};
+  float deadband_{0.3f};  // Dode zone rond het aanvoer-doel (°C)
+  float brake_overshoot_{1.0f};  // Remgrens vooruitkijken (°C boven het doel)
   uint32_t stop_delay_ms_{0};
   uint32_t stop_wish_ms_{0};   // sinds wanneer de regeling onafgebroken naar 0 wil (0 = niet)
   bool stop_hold_{false};      // alleen voor de logregel
