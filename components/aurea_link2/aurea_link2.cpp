@@ -156,9 +156,12 @@ void AureaLink2::handle_hello_() {
 
 void AureaLink2::handle_ack_() {
   const uint8_t seq = this->rx_.payload[0], status = this->rx_.payload[1];
-  const char *wat = seq == this->tabel_seq_ ? "TABEL" : seq == this->cmd_seq_ ? "COMMANDO"
-                    : seq == this->inject_seq_ ? "INJECT" : "bericht";
-  if (seq == this->tabel_seq_ && this->tabel_verstuurd_ms_ != 0) {
+  const char *wat = seq == this->cmd_seq_ ? "COMMANDO" : seq == this->inject_seq_ ? "INJECT" : "bericht";
+  // Alleen een ACK op de laatst verstuurde TABEL, en alleen kort daarna: het volgnummer loopt rond, en dan kreeg
+  // een geweigerde INJECT met hetzelfde nummer het label "TABEL afgewezen" (en werd de tabel geblokkeerd).
+  if (this->tabel_ack_open_ && seq == this->tabel_seq_ && this->tabel_verstuurd_ms_ != 0 &&
+      (millis() - this->tabel_verstuurd_ms_) < TABEL_ACK_MS) {
+    this->tabel_ack_open_ = false;
     if (status == 0) {
       this->tabel_ok_ = true;
       ESP_LOGI(TAG, "TABEL aangenomen door de AVR (CRC 0x%04X)", this->tabel_crc_);
@@ -173,7 +176,10 @@ void AureaLink2::handle_ack_() {
     }
     return;
   }
-  if (status != 0)
+  // "Bezet" op een INJECT is geen fout: de wachtrij van de AVR naar de ketel zit even vol.
+  if (status == 4 && seq == this->inject_seq_)
+    ESP_LOGD(TAG, "AVR: INJECT (volgnr %u) bezet, wachtrij naar de ketel vol", seq);
+  else if (status != 0)
     ESP_LOGW(TAG, "AVR weigert %s (volgnr %u), status %u (1 lengte/inhoud, 2 buiten de grenzen, 4 bezet)", wat,
              seq, status);
 }
@@ -342,7 +348,10 @@ void AureaLink2::flush_tx_() {
   this->uit_.erase(this->uit_.begin());
 
   const uint8_t seq = this->tx_seq_++;
-  if (u.type == T_TABEL) this->tabel_seq_ = seq;
+  if (u.type == T_TABEL) {
+    this->tabel_seq_ = seq;
+    this->tabel_ack_open_ = true;
+  }
   else if (u.type == T_COMMANDO) this->cmd_seq_ = seq;
   else if (u.type == T_INJECT) this->inject_seq_ = seq;
 
@@ -519,7 +528,15 @@ void AureaLink2::send_inject_(uint8_t mode, uint32_t frame) {
   this->zet_(T_INJECT, pl, sizeof(pl));
 }
 
-void AureaLink2::send_to_boiler(uint32_t frame) { this->send_inject_(0, met_pariteit(frame)); }
+void AureaLink2::send_to_boiler(uint32_t frame) {
+  // Aan/uit-ketel: de AVR praat geen OpenTherm met de ketel en zijn wachtrij naar de ketel loopt nooit leeg
+  // (na 3 frames krijgt alles "bezet"). Dan niets naar de ketel sturen.
+  if (this->have_data_ && this->get_onoff_boiler()) {
+    ESP_LOGD(TAG, "Aan/uit-ketel: frame naar de ketel (ID %u) niet verstuurd", (unsigned) ((frame >> 16) & 0xFF));
+    return;
+  }
+  this->send_inject_(0, met_pariteit(frame));
+}
 
 void AureaLink2::write_boiler(uint8_t data_id, float value) {
   const uint32_t f = (1UL << 28) | ((uint32_t) data_id << 16) | f88_from_(value);
