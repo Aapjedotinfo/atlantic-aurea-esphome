@@ -532,7 +532,7 @@ void ChofuWP::run_control_() {
   const float sp = sp_eff_;
   const float dt = cooling_ ? (rr - rs) : (rs - rr);
   const float err = std::isnan(sp) ? -100.0f : (cooling_ ? (rs - sp) : (sp - rs));
-  const float band = 0.3f;                       // dode zone rond setpoint
+  const float band = deadband_;                  // dode zone rond setpoint (instelbaar, standaard 0.3)
 
   // Absolute vorstbeveiliging bij koelen (default 5°C, onder de fabrieksgrens
   // van 6.5°C - zit legitiem bedrijf dus nooit in de weg). Op de eigen, ruwe
@@ -570,7 +570,7 @@ void ChofuWP::run_control_() {
       const float err_verwacht = cooling_ ? (rs_verwacht - sp) : (sp - rs_verwacht);
       if (dir > 0 && stand_ > 0 && err_verwacht <= band) {
         dir = 0;                                      // komt er vanzelf: niet nog een stand erbij
-      } else if (dir <= 0 && stand_ > 1 && err_verwacht < -BRAKE_OVERSHOOT_K) {
+      } else if (dir <= 0 && stand_ > 1 && err_verwacht < -fmaxf(brake_overshoot_, band)) {
         dir = -1;                                     // schiet ruim door: nu al een stand terug
         vroeg_remmen = true;
       }
