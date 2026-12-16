@@ -1,4 +1,4 @@
-# Bouwt alle opstellingen en draait de kerntests van AVR-brug v2.
+# Bouwt alle opstellingen en de AVR-firmware, en draait de kerntests van AVR-brug v2.
 #
 # Elke push en elke PR: met de nieuwste ESPHome.
 # Elke week: ook met de bèta, zodat een wijziging in ESPHome hier opvalt
@@ -101,3 +101,32 @@ jobs:
           if ! "$RUNNER_TEMP/test_kern" | tee tests.log; then
             echo "::warning title=Kerntests AVR-brug v2::$(tail -n 1 tests.log)"
           fi
+
+  avr-firmware:
+    name: AVR-firmware v1 en v2
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: "1.6.0"
+
+      # Vaste versies, zodat er niet ongemerkt een andere compiler gebruikt wordt.
+      - name: AVR-core installeren
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install arduino:avr@1.8.8
+
+      # Alleen controleren of de bron bouwt. Wat hier uitkomt is niet op hardware
+      # geprobeerd; brand de hex uit de repo.
+      - name: Bouwen
+        run: |
+          for firmware in avr-bridge avr-bridge-v2; do
+            echo "== $firmware"
+            arduino-cli compile --fqbn arduino:avr:pro:cpu=8MHzatmega328 "firmware/$firmware"
+          done
