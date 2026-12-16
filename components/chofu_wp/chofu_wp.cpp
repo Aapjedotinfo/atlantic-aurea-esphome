@@ -42,7 +42,6 @@ void ChofuWP::dump_config() {
   if (curve_0_ > 0.0f || curve_10_ > 0.0f)
     ESP_LOGCONFIG(TAG, "  Tussenpunten: %.1f°C bij 0, %.1f°C bij +10 (0 = niet gebruikt)", curve_0_, curve_10_);
   ESP_LOGCONFIG(TAG, "  Maximale aanvoer: %.1f°C", get_supply_max());
-  this->check_uart_settings(666);
 }
 
 // ═══════════════════════════════════════════════════════════════
