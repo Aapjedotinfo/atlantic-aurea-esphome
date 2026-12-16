@@ -83,7 +83,31 @@ aurea_link2:
       naam: buiten_naar_thermostaat
       standaard: doorgeven
       actief: false          # de schakelaar zet hem aan
+    # Warmtepomp aan de thermostaat melden (Data-ID 0, slavestatus). Met de bijstook geblokkeerd stookt de ketel niet, dus
+    # meldt hij "CV uit, geen vlam" en ziet de thermostaat (Anna e.d.) nooit dat er verwarmd wordt. Zolang de warmtepomp
+    # draait en de thermostaat warmte vraagt, zetten wij in het ketelantwoord bit 1 (CV-modus) aan. Bit 3 ("vlam") laten we
+    # aan de ketel: zo betekent de vlam op de thermostaat alleen "ketel brandt". Wat de ketel zelf meldt (storing, tapwater,
+    # zijn eigen vlam) blijft staan. Lukt het niet binnen de deadline, dan gaat het
+    # ketelantwoord ongewijzigd door. Aan/uit met de schakelaar "Warmtepomp aan thermostaat melden".
+    - id: 0
+      richting: "K>T"
+      modus: vraag
+      naam: wp_status_naar_thermostaat
+      standaard: doorgeven
+      actief: false          # de schakelaar zet hem aan
   on_vraag:
+    - data_id: 0
+      richting: "K>T"
+      then:
+        - lambda: |-
+            const bool type_read_ack = ((frame >> 28) & 0x07) == 4;
+            const bool levert = id(otlink)->get_ch_demand() && id(wp)->get_running() && !id(wp)->get_cooling();
+            if (!type_read_ack || !levert) {
+              id(otlink)->antwoord_doorgeven();
+            } else {
+              const uint32_t nieuw = (frame & 0x7FFFFFFFUL) | 0x02UL;   // alleen CV-modus; de vlam blijft van de ketel
+              id(otlink)->antwoord_vervangen_frame(esphome::aurea_link2::met_pariteit(nieuw));
+            }
     - data_id: 27
       richting: "K>T"
       then:
@@ -156,6 +180,23 @@ interval:
           id(g_pol_t0) = 0;
 
 switch:
+  # Warmtepomp aan de thermostaat melden (Data-ID 0): de thermostaat toont "verwarmen" (zonder vlam) zolang de warmtepomp
+  # draait, ook als de ketel geblokkeerd is. De vlam blijft van de ketel. Standaard aan; zet uit als de thermostaat er raar op reageert.
+  - platform: template
+    name: "Warmtepomp aan thermostaat melden"
+    id: sw_wp_status_thermo
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    entity_category: config
+    icon: mdi:heat-wave
+    turn_on_action:
+      - lambda: 'id(otlink)->set_regel_actief("wp_status_naar_thermostaat", true);'
+    turn_off_action:
+      - lambda: 'id(otlink)->set_regel_actief("wp_status_naar_thermostaat", false);'
+    web_server:
+      sorting_group_id: grp_instellingen
+      sorting_weight: 89
+
   # Buitentemperatuur van de warmtepomp aan de thermostaat doorgeven (Data-ID 27). Standaard uit.
   - platform: template
     name: "Buitentemperatuur aan thermostaat"
