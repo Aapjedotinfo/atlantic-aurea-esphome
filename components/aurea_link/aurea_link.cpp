@@ -421,7 +421,6 @@ void AureaLink::dump_config() {
   ESP_LOGCONFIG(TAG, "Aurea parameterlink:");
   ESP_LOGCONFIG(TAG, "  Statusbericht %u bytes, commando %u bytes", STATUS_LEN, CMD_LEN);
   ESP_LOGCONFIG(TAG, "  Terugval van de AVR na 60 s stilte");
-  this->check_uart_settings(9600);
 }
 
 }  // namespace aurea_link
