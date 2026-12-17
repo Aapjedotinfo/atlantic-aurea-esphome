@@ -92,15 +92,8 @@ jobs:
         working-directory: firmware/avr-bridge-v2/test
         run: gcc -std=c11 -o "$RUNNER_TEMP/test_kern" test_kern.c sim.c ../brug.c ../proto.c ../tabel.c
 
-      # Er falen nu 14 van de 330 controles en het is nog niet uitgezocht of dat aan
-      # de firmware of aan de tests ligt. Daarom een waarschuwing en geen fout. Is dat
-      # opgelost, laat deze stap dan alleen nog "$RUNNER_TEMP/test_kern" draaien.
       - name: Tests draaien
-        run: |
-          set -o pipefail
-          if ! "$RUNNER_TEMP/test_kern" | tee tests.log; then
-            echo "::warning title=Kerntests AVR-brug v2::$(tail -n 1 tests.log)"
-          fi
+        run: '"$RUNNER_TEMP/test_kern"'
 
   avr-firmware:
     name: AVR-firmware v1 en v2

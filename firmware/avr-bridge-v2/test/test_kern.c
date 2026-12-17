@@ -24,6 +24,8 @@ static void cmd(uint8_t f1, uint8_t f2, uint8_t bsp, int16_t ws, int16_t wr, int
   mk_cmd(p, f1, f2, bsp, ws, wr, ov, 0, 0, 0, 0, maxmod, geldig);
   esp_send(&S, MT_COMMANDO, p, 15);
 }
+/* ref_tabel_default is de standaardtabel met versie 1 (niet 0), dus met een andere CRC. */
+#define REF_TABEL_V1_CRC 0xE40F
 #define C1_REM 0x01
 #define C1_SUBST 0x02
 #define C1_BRUG 0x10
@@ -101,7 +103,7 @@ static void test_crc_en_vectoren(void) {
 
   /* STATUS: dezelfde toestand als de Python-voorbeeldwaarden */
   sim_init(&S, 100000UL, 1);
-  S.b.tx_seq = 0x14; S.b.hello_due_ms = 0xFFFFFFF0UL; S.b.handshake = 1;
+  S.b.tx_seq = 0x14; S.b.hello_due_ms = 200000UL; S.b.handshake = 1;   /* HELLO nog niet aan de beurt */
   S.b.obs.master_status = 0x03; S.b.obs.slave_status = 0x0A; S.b.obs.requested_setpoint = 45;
   S.b.obs.room_temp = 205; S.b.obs.room_setpoint = 210; S.b.obs.boiler_temp = 355;
   S.b.obs.modulation = 30; S.b.obs.fault_code = 0; S.b.obs.stat_alive = 1; S.b.obs.boiler_alive = 1;
@@ -211,7 +213,7 @@ static void test_tabel(void) {
 
   n = LOADV(bufA, ref_tabel_default);
   CHECK(tabel_parse(&t, bufA + 4, (uint8_t) (n - 5)) == ST_OK);
-  CHECK(t.n == 10 && t.crc == REF_DEFAULT_TABEL_CRC && t.versie == 1 && t.deadline_ms == 250 && t.nood_s == 240);
+  CHECK(t.n == 10 && t.crc == REF_TABEL_V1_CRC && t.versie == 1 && t.deadline_ms == 250 && t.nood_s == 240);
   { Tabel d; tabel_standaard(&d);
     CHECK(d.n == 10 && d.standaard == 1);
     CHECK(tabel_zoek(&d, 0, DIR_TK) != 0 && tabel_zoek(&d, 0, DIR_KT) == 0 && tabel_zoek(&d, 99, DIR_TK) == 0);
@@ -451,11 +453,15 @@ static void test_lange_tijden(void) {
   sim_run(&S, 10, 1);
   CHECK(S.b.act.nood_s == 1800 && S.b.act.rem_hold_s == 900 && S.b.act.esp_weg_s == 600);
   /* noodbrug op exact 1800 s na het laatste ESP-bericht */
-  S.b.esp_ms = S.now - 1799999UL; brug_tick(&S.b, S.now, 0);
+  /* esp_seen = 0: anders zet esp_weg_s (altijd <= nood_s) eerst de standaardtabel met 240 s terug.
+     Dit test dus alleen de rekenkunde; in het echt haalt een langere nood_s het niet. */
+  S.b.esp_seen = 0; S.b.esp_ms = S.now - 1799999UL; brug_tick(&S.b, S.now, 0);
   CHECK(S.b.bridge_on == 0);
   S.b.esp_ms = S.now - 1800000UL; brug_tick(&S.b, S.now, 0);
   CHECK(S.b.bridge_on == 1);
-  S.b.esp_ms = S.now;  brug_tick(&S.b, S.now, 0);
+  S.b.esp_seen = 1; S.b.esp_ms = S.now;  brug_tick(&S.b, S.now, 0);
+  /* brug_init rekent met de standaard-houdtijd (300 s); hier is hij 900 s, dus zet hem als verstreken */
+  S.b.brake_changed_ms = S.now - 900000UL;
   /* houdtijd 900 s */
   cmd(0, 0, 10, 0, 0, 0, 0, 255);                  /* rem uit: eerste wissel mag meteen */
   brug_tick(&S.b, S.now, 0);
@@ -629,6 +635,7 @@ static void test_ketelantwoord(void) {
 
   /* de ketel is te langzaam (450 ms > 400 ms): de thermostaat krijgt toch een antwoord */
   S.bo_delay = 450;
+  S.b.obs.boiler_alive = 1; S.b.last_boiler_ms = S.now;   /* de ketel was er al, anders antwoordt de brug zelf */
   el = transactie(F(MSG_READ_DATA, 0, 0x0300), 600);
   CHECK(S.st_n == 1 && el >= 395 && el <= 410);
   CHECK(ot_type(S.st_f[0]) == MSG_READ_ACK && ot_id(S.st_f[0]) == 0);    /* ID 0: laatste slavestatus */
@@ -645,6 +652,7 @@ static void test_ketelantwoord(void) {
   /* stale antwoord valt midden in de volgende wachttijd: bezet zijn en negeren */
   sim_init(&S, 2000, 0); sim_run(&S, 200, 1);
   S.bo_silent = 1;
+  S.b.obs.boiler_alive = 1; S.b.last_boiler_ms = S.now;   /* de ketel was er al, anders antwoordt de brug zelf */
   transactie(F(MSG_READ_DATA, 17, 0), 450);               /* ketel zwijgt: fallback */
   CHECK(S.st_n == 1);
   S.bo_silent = 0; S.bo_delay = 100;
@@ -878,7 +886,7 @@ static void test_hello_en_terugval(void) {
     bufA[n - 1] = crc8(bufA + 1, (uint16_t) (n - 2));
     esp_raw(&S, bufA, n); sim_run(&S, 30, 1);
     { MLog *a = lastlog(&S, MT_ACK); CHECK(a && a->p[0] == seq && a->p[1] == 0); }
-    CHECK(S.b.act.versie == 1 && S.b.act.standaard == 0 && S.b.act.crc == REF_DEFAULT_TABEL_CRC);
+    CHECK(S.b.act.versie == 1 && S.b.act.standaard == 0 && S.b.act.crc == REF_TABEL_V1_CRC);
     CHECK(S.b.handshake == 1);
   }
   { uint8_t before = count_log(&S, MT_HELLO);

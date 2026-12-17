@@ -19,8 +19,8 @@ extern const char *t_sect;
 #define CHECK(c) do { if (c) t_pass++; else { t_fail++; if (nfail_lines < 80) fail_lines[nfail_lines++] = __LINE__; \
   HOSTPRINT("  FAIL [%s] regel %d: %s\n", t_sect, __LINE__, #c); } } while (0)
 
-#define MAXLOG 12
-typedef struct { uint8_t type, seq, len; uint8_t p[12]; uint32_t t; } MLog;
+#define MAXLOG 100   /* ruim genoeg: count_log telt alleen wat er nog in staat */
+typedef struct { uint8_t type, seq, len; uint8_t p[14]; uint32_t t; } MLog;
 
 typedef struct {
   Brug     b;

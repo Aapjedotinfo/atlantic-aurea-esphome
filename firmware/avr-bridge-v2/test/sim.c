@@ -46,7 +46,7 @@ static void log_msg(Sim *S) {
   MLog *m = &S->log[S->wr];
   uint8_t i;
   m->type = S->rp.type; m->seq = S->rp.seq; m->len = S->rp.len; m->t = S->now;
-  for (i = 0; i < 12 && i < S->rp.len; i++) m->p[i] = S->rp.buf[i];
+  for (i = 0; i < sizeof m->p && i < S->rp.len; i++) m->p[i] = S->rp.buf[i];
   S->wr = (uint8_t) ((S->wr + 1) % MAXLOG);
   if (S->nlog < MAXLOG) S->nlog++;
 }
