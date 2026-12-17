@@ -1,3 +1,4 @@
+
 # ═════════════════════════════════════════════════════════════════
 #  KIES HIER JE AVR-BRUG, anders compileert dit bestand niet.
 #
@@ -58,34 +59,18 @@ external_components:
       type: local
       path: components
 
+# wp-kern.yaml is het warmtepompdeel dat deze opstelling deelt met de minimale:
+# regeling, noodrem, sensoren en instellingen. Een wijziging daaraan geldt voor beide.
+#
 # Het stuk dat van de AVR-versie afhangt: de uart naar de AVR, het component
 # (aurea_link of aurea_link2), de buitentemperatuur naar de thermostaat en, bij
 # v2, de automatische TX-polariteit. De gekozen versie zie je bovenin.
 packages:
+  wp_kern: !include wp-kern.yaml
   avr_brug: !include avr-brug-v${avr_versie}.yaml
 
-# ─────────────────────────────────────────────────────────────────
-#  Hardware UART naar de warmtepomp-controlbox (via de 2x H11D1 opto's)
-#  666 baud, 8N1 - buitenunit is master. Zie README.md voor bedrading.
-#  RX (GPIO16) <- pin 27 (van WP), via R9(4k7)+10k naar GND.
-#  TX (GPIO17) -> pin 26 (naar WP), rechtstreeks op de driver-trap.
-# ─────────────────────────────────────────────────────────────────
-uart:
-  - id: wp_uart
-    rx_pin: GPIO16
-    tx_pin: GPIO17
-    baud_rate: 666
-
 chofu_wp:
-  id: wp
-  uart_id: wp_uart
-  update_interval: 5s   # Regelcyclus
-  # Bijna alles stel je in vanuit de webpagina of Home Assistant (groep
-  # "Instellingen"). Dit zijn de vaste grenzen:
-  # dt_low: 4.0          # onderkant gezonde delta-T-band (°C)
-  # setpoint_min: 6.5    # bereik van het aanvoersetpoint (Chofu-datasheet)
-  # setpoint_max: 60.0
-  # cooling_min_supply: 5.0  # vorstbeveiliging bij koelen
+  # Vaste grenzen; de rest van dit blok en de andere opties staan in wp-kern.yaml.
   max_stand: 10         # bovengrens van "Maximale stand warmtepomp"
 
 # De warmtepomptemperaturen doorgeven zodat de AVR ze aan de thermostaat kan
@@ -402,34 +387,6 @@ interval:
           id(otlink)->set_standalone_modulation(id(wp)->get_stand() * 10.0f);
       - script.execute: cv_vlag_bijwerken
 
-  # ═══════════════════════════════════════════════════════════════
-  #  NOODREM AANVOER
-  # ═══════════════════════════════════════════════════════════════
-  #
-  # In modus handmatig draait de unit blind op een vaste stand en kijkt hij
-  # niet naar zijn aanvoer. Kan hij zijn warmte niet kwijt, dan loopt hij door
-  # tot de hogedrukbeveiliging (FU, rond 60 graden, alleen met de hand te
-  # resetten). Boven "Noodrem aanvoer" daarom systeem uit en stand 0; pas 5
-  # graden eronder weer vrij. Geldt in elke modus.
-  - interval: 5s
-    then:
-      - lambda: |-
-          const float aanvoer = id(wp)->get_supply();
-          const float grens = id(n_noodrem)->state;
-          if (!std::isnan(aanvoer) && aanvoer > grens) {
-            if (!id(g_noodrem))
-              ESP_LOGW("noodrem", "Aanvoer %.1f boven %.1f - stop", aanvoer, grens);
-            id(g_noodrem) = true;
-          } else if (id(g_noodrem) && !std::isnan(aanvoer) && aanvoer < grens - 5.0f) {
-            ESP_LOGI("noodrem", "Noodrem los, aanvoer %.1f", aanvoer);
-            id(g_noodrem) = false;
-            id(s_herstel).execute();
-          }
-          if (id(g_noodrem)) {
-            id(wp)->set_manual_stand(0);
-            id(wp)->set_system_on(false);
-          }
-
 globals:
   # Laatst bekende buitentemperatuur van de warmtepomp, voor de ketelgrens als
   # de warmtepomp zelf weg is.
@@ -468,12 +425,6 @@ globals:
     type: uint32_t
     restore_value: false
     initial_value: '0'
-
-  # Noodrem aanvoer actief (zie "Noodrem aanvoer").
-  - id: g_noodrem
-    type: bool
-    restore_value: false
-    initial_value: 'false'
 
 script:
   # Na de noodrem: de stand en het systeem weer
@@ -531,99 +482,26 @@ wifi:
     ssid: "${friendly_name}_Hotspot"
     password: !secret fallback_password
 
-# web_server versie 3 is de enige versie die entiteiten kan groeperen. Zonder
-# groepen staan vijftig velden plat onder elkaar en is de pagina onbruikbaar.
-# De groep vertelt waar iets bij hoort, dus de namen hoeven dat niet meer te
-# doen - vandaar "Aanvoer" en niet "Temp warmtepomp aanvoer".
+# De gedeelde groepen staan in wp-kern.yaml; dit zijn die van de brug.
 web_server:
-  port: 80
-  version: 3
   sorting_groups:
-    - id: grp_wp
-      name: "Warmtepomp"
-      sorting_weight: 10
     - id: grp_thermostaat
       name: "Thermostaat"
       sorting_weight: 20
-    - id: grp_stooklijn
-      name: "Stooklijn en kamertemperatuur"
-      sorting_weight: 25
     - id: grp_ketel
       name: "CV-ketel"
       sorting_weight: 30
     - id: grp_beleid
       name: "Bijstookbeleid"
       sorting_weight: 40
-    - id: grp_instellingen
-      name: "Instellingen"
-      sorting_weight: 50
-    - id: grp_diag
-      name: "Diagnose"
-      sorting_weight: 60
-    - id: grp_systeem
-      name: "Apparaat"
-      sorting_weight: 70
-
-# Tijd uit het netwerk, niet uit Home Assistant: werkt dus ook zonder.
-time:
-  - platform: sntp
-    id: sntp_time
 
 captive_portal:
-
-# Blauwe onboard LED van de MH-ET MiniKit als status-LED
-status_led:
-  pin:
-    number: GPIO2
 
 # ═══════════════════════════════════════════════════════════════
 #  BEDIENING
 # ═══════════════════════════════════════════════════════════════
 
 number:
-  # Noodrem: boven deze aanvoer systeem uit en stand 0, pas 5 graden eronder
-  # weer vrij. Standaard 58: de unit beveiligt zichzelf rond 60 graden
-  # (hogedrukbeveiliging, alleen met de hand te resetten).
-  - platform: template
-    name: "Noodrem aanvoer"
-    id: n_noodrem
-    min_value: 45
-    max_value: 60
-    step: 1
-    initial_value: 58
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "°C"
-    mode: box
-    icon: mdi:thermometer-alert
-    entity_category: config
-    web_server:
-      sorting_group_id: grp_instellingen
-      sorting_weight: 93
-
-  # PRIMAIRE KNOP: "geef me constant water op X°C" - de controller kiest
-  # zelf de stand (0 t/m max_stand) om die aanvoertemperatuur te halen.
-  - platform: template
-    name: "Setpoint aanvoer"
-    id: n_setpoint
-    # Volledig technisch bereik uit de Chofu-datasheet (AEYC-0643XU):
-    # leaving water temperature -> koelen 6.5°C~ , verwarmen ~60°C
-    min_value: 6.5
-    max_value: 60
-    step: 0.5
-    initial_value: 35
-    restore_value: true
-    unit_of_measurement: "°C"
-    mode: box
-    icon: mdi:thermometer-water
-    optimistic: true
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_setpoint(x);'
-    web_server:
-      sorting_group_id: grp_wp
-      sorting_weight: 1
-
   # De kamertemperatuur voor modus kamertemperatuur, als er GEEN
   # OpenTherm-thermostaat is die hem meldt (die gaat voor). Lever hem
   # REGELMATIG aan, ook als hij niet verandert: blijft hij langer weg dan de
@@ -671,586 +549,6 @@ number:
         - lambda: 'id(wp)->set_room_target(x);'
     web_server:
       sorting_group_id: grp_stooklijn
-      sorting_weight: 2
-
-  # Hoeveel graden aanvoer erbij (of eraf) per graad dat de kamer te koud
-  # (of te warm) is. Zoals de kamerinvloed van een Anna of Remeha.
-  - platform: template
-    name: "Kamerinvloed"
-    id: n_room_gain
-    min_value: 0
-    max_value: 15
-    step: 0.5
-    initial_value: 4
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "°C/°C"
-    mode: box
-    icon: mdi:home-import-outline
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_room_gain(x);'
-    web_server:
-      sorting_group_id: grp_stooklijn
-      sorting_weight: 4
-
-  # Hysterese van "Uit als de kamer warm is": uit zodra de kamer zoveel boven het doel komt,
-  # weer aan zodra hij zoveel eronder zakt. Los instelbaar (idee van _JGC_, Tweakers).
-  - platform: template
-    name: "Kamer: uit boven doel"
-    id: n_room_hyst_off
-    min_value: 0
-    max_value: 1
-    step: 0.1
-    initial_value: 0.2
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "°C"
-    mode: box
-    icon: mdi:thermometer-chevron-up
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_room_hyst_off(x);'
-    web_server:
-      sorting_group_id: grp_stooklijn
-      sorting_weight: 6.1
-
-  - platform: template
-    name: "Kamer: aan onder doel"
-    id: n_room_hyst_on
-    min_value: 0
-    max_value: 1
-    step: 0.1
-    initial_value: 0.2
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "°C"
-    mode: box
-    icon: mdi:thermometer-chevron-down
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_room_hyst_on(x);'
-    web_server:
-      sorting_group_id: grp_stooklijn
-      sorting_weight: 6.2
-
-  # Minimale schakeltijd voor "Uit als de kamer warm is": na uit- of aanschakelen door de kamer blijft
-  # die toestand minstens zo lang. Tegen pendelen door koken en apparaten. 0 = uit (zoals voorheen).
-  - platform: template
-    name: "Kamer: minimale schakeltijd"
-    id: n_room_min_hold
-    min_value: 0
-    max_value: 120
-    step: 1
-    initial_value: 0
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "min"
-    mode: box
-    icon: mdi:timer-sand
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_room_min_hold((uint32_t) (x * 60000.0f));'
-    web_server:
-      sorting_group_id: grp_stooklijn
-      sorting_weight: 6.3
-
-  # Kamerinvloed alleen blijft altijd een beetje naast het doel zitten. De
-  # nastelling telt per minuut zoveel graden aanvoer op per graad fout, tot de
-  # kamer er is (begrensd op -8 .. +12). 0 = uit. Begin klein, bv. 0,1.
-  - platform: template
-    name: "Kamer-nastelling"
-    id: n_room_ki
-    min_value: 0
-    max_value: 1
-    step: 0.05
-    initial_value: 0
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "°C/°C·min"
-    mode: box
-    icon: mdi:sigma
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_room_integral(x);'
-    web_server:
-      sorting_group_id: grp_stooklijn
-      sorting_weight: 5
-
-  # Hoe lang een kamertemperatuur geldig blijft zonder nieuwe waarde.
-  - platform: template
-    name: "Verlooptijd kamertemperatuur"
-    id: n_room_timeout
-    min_value: 5
-    max_value: 240
-    step: 5
-    initial_value: 30
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "min"
-    mode: box
-    icon: mdi:timer-sand
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_room_timeout((uint32_t) (x * 60000));'
-    web_server:
-      sorting_group_id: grp_stooklijn
-      sorting_weight: 7
-
-  # De stooklijn: twee punten (plus optionele tussenpunten bij 0 en +10 °C),
-  # recht ertussen, daarbuiten vast.
-  # Radiatoren: grofweg 50-55 bij -10 en 30-35 bij +15.
-  # Vloerverwarming: grofweg 35 bij -10 en 25 bij +15.
-  # Het punt bij -10 mag tot 80 voor een steilere lijn; het aanvoerdoel blijft
-  # altijd begrensd door "Maximale aanvoer warmtepomp" (en 60).
-  - platform: template
-    name: "Stooklijn aanvoer bij -10 °C"
-    id: n_curve_cold
-    min_value: 20
-    max_value: 80
-    step: 0.5
-    initial_value: 50
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "°C"
-    mode: box
-    icon: mdi:snowflake-thermometer
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_curve_cold(x);'
-    web_server:
-      sorting_group_id: grp_stooklijn
-      sorting_weight: 10
-
-  - platform: template
-    name: "Stooklijn aanvoer bij +15 °C"
-    id: n_curve_warm
-    min_value: 20
-    max_value: 60
-    step: 0.5
-    initial_value: 30
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "°C"
-    mode: box
-    icon: mdi:sun-thermometer-outline
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_curve_warm(x);'
-    web_server:
-      sorting_group_id: grp_stooklijn
-      sorting_weight: 11
-
-  # Optionele tussenpunten van de stooklijn bij 0 en +10 °C, voor een knik in de
-  # rechte lijn. Op 0 = niet gebruikt; met beide op 0 de oude rechte lijn.
-  # Voorbeeld radiatoren met knik: 60 bij -10, 45 bij 0, 32 bij +10, 28 bij +15.
-  - platform: template
-    name: "Stooklijn aanvoer bij 0 °C"
-    id: n_curve_0
-    min_value: 0
-    max_value: 80
-    step: 0.5
-    initial_value: 0
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "°C"
-    mode: box
-    icon: mdi:thermometer
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_curve_0(x);'
-    web_server:
-      sorting_group_id: grp_stooklijn
-      sorting_weight: 10.1
-
-  - platform: template
-    name: "Stooklijn aanvoer bij +10 °C"
-    id: n_curve_10
-    min_value: 0
-    max_value: 80
-    step: 0.5
-    initial_value: 0
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "°C"
-    mode: box
-    icon: mdi:thermometer
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_curve_10(x);'
-    web_server:
-      sorting_group_id: grp_stooklijn
-      sorting_weight: 10.2
-
-  # Boven deze buitentemperatuur geen warmtevraag (zomerstand). Weer aan als
-  # het 1 °C kouder is.
-  - platform: template
-    name: "Stookgrens buiten"
-    id: n_heat_limit
-    min_value: 5
-    max_value: 30
-    step: 0.5
-    initial_value: 18
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "°C"
-    mode: box
-    icon: mdi:weather-sunny-alert
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_heating_limit(x);'
-    web_server:
-      sorting_group_id: grp_stooklijn
-      sorting_weight: 12
-
-  # ── Minder loeien bij de start (alleen modus stooklijn en kamertemperatuur) ──
-  # Handmatig en auto blijven ongemoeid: daar telt alleen de gevraagde stand.
-
-  # Tijdens het ontdooien en zoveel minuten daarna niet opschakelen: de aanvoer
-  # zakt dan even en komt vanzelf terug. 0 = uit.
-  - platform: template
-    name: "Na ontdooien niet opschakelen"
-    id: n_defrost_hold
-    min_value: 0
-    max_value: 30
-    step: 1
-    initial_value: 10
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "min"
-    mode: box
-    icon: mdi:snowflake-melt
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_defrost_hold_min(x);'
-    web_server:
-      sorting_group_id: grp_stooklijn
-      sorting_weight: 13
-
-  # Basisstand per buitentemperatuur: vanuit stilstand meteen naar deze stand in
-  # plaats van via stand 1 stap voor stap omhoog. Recht tussen de punten,
-  # daarbuiten vast, afgerond. Alle drie 0 = uit (standaard).
-  # Voorbeeld: 1 bij +10, 4 bij 0, 8 bij -10 °C.
-  - platform: template
-    name: "Basisstand bij +10 °C"
-    id: n_base_0
-    min_value: 0
-    max_value: 10
-    step: 1
-    initial_value: 0
-    optimistic: true
-    restore_value: true
-    mode: box
-    icon: mdi:stairs
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_base_point(0, x);'
-    web_server:
-      sorting_group_id: grp_stooklijn
-      sorting_weight: 14
-
-  - platform: template
-    name: "Basisstand bij 0 °C"
-    id: n_base_1
-    min_value: 0
-    max_value: 10
-    step: 1
-    initial_value: 0
-    optimistic: true
-    restore_value: true
-    mode: box
-    icon: mdi:stairs
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_base_point(1, x);'
-    web_server:
-      sorting_group_id: grp_stooklijn
-      sorting_weight: 14.1
-
-  - platform: template
-    name: "Basisstand bij -10 °C"
-    id: n_base_2
-    min_value: 0
-    max_value: 10
-    step: 1
-    initial_value: 0
-    optimistic: true
-    restore_value: true
-    mode: box
-    icon: mdi:stairs
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_base_point(2, x);'
-    web_server:
-      sorting_group_id: grp_stooklijn
-      sorting_weight: 14.2
-
-  # Stoppen (stand 1 -> 0) terwijl er warmtevraag is: de regeling moet zo lang achter elkaar willen
-  # stoppen en er mag geen voorspelling zijn dat hij meteen weer moet starten (zie chofu_wp.cpp).
-  # Dat houdt de compressor draaiend op de laagste stand in plaats van aan/uit te gaan bij een kleine
-  # overschrijding. 0 = zoals voorheen (stoppen na het gewone stap-interval).
-  - platform: template
-    name: "Stopvertraging"
-    id: n_stop_delay
-    min_value: 0
-    max_value: 60
-    step: 1
-    initial_value: 10
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "min"
-    mode: box
-    icon: mdi:timer-stop-outline
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_stop_delay((uint32_t) (x * 60000.0f));'
-    web_server:
-      sorting_group_id: grp_instellingen
-      sorting_weight: 3
-
-  # Terugschakelen boven stand 1 hoeft niet de volle stap-interval te wachten:
-  # omlaag is de veilige kant. Stoppen (1 -> 0) houdt wel de gewone interval.
-  - platform: template
-    name: "Stap-interval omlaag"
-    id: n_down_interval
-    min_value: 10
-    max_value: 300
-    step: 5
-    initial_value: 30
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "s"
-    mode: box
-    icon: mdi:timer-cog-outline
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_down_interval((uint32_t) (x * 1000));'
-    web_server:
-      sorting_group_id: grp_instellingen
-      sorting_weight: 2
-
-  # Dode zone rond het aanvoer-doel: binnen doel +/- deze waarde blijft de stand
-  # staan. Ligt de vraag tussen twee standen in, dan wisselt hij daartussen zodra
-  # de aanvoer van de ene stand net buiten de zone valt. Bij vloerverwarming kan
-  # deze ruimer (0.5-1.0): de kamerregeling corrigeert een paar tiendes aanvoer.
-  - platform: template
-    name: "Dode zone aanvoer"
-    id: n_deadband
-    min_value: 0.1
-    max_value: 2.0
-    step: 0.1
-    initial_value: 0.3
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "°C"
-    mode: box
-    icon: mdi:arrow-expand-horizontal
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_deadband(x);'
-    web_server:
-      sorting_group_id: grp_instellingen
-      sorting_weight: 2
-
-  # Vooruitkijken: eerder een stand terug als de verwachte aanvoer (over de
-  # vooruitkijktijd) meer dan dit boven het doel uitkomt. Wordt nooit kleiner
-  # dan de dode zone gebruikt.
-  - platform: template
-    name: "Remgrens vooruitkijken"
-    id: n_brake_overshoot
-    min_value: 0.3
-    max_value: 3.0
-    step: 0.1
-    initial_value: 1.0
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "°C"
-    mode: box
-    icon: mdi:car-brake-alert
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_brake_overshoot(x);'
-    web_server:
-      sorting_group_id: grp_instellingen
-      sorting_weight: 2
-
-  # Onder het setpoint niet opschakelen boven deze delta T, rond het setpoint
-  # terugschakelen erboven. Een grote delta T is prima zolang de warmte kwijt
-  # kan; hoog zetten (bv. 20) = praktisch uit.
-  - platform: template
-    name: "Delta-T-grens"
-    id: n_dt_high
-    min_value: 4
-    max_value: 30
-    step: 0.5
-    initial_value: 8
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "°C"
-    mode: box
-    icon: mdi:thermometer-lines
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_dt_high(x);'
-    web_server:
-      sorting_group_id: grp_instellingen
-      sorting_weight: 4
-
-  # De regeling kijkt naar het gemiddelde van aanvoer en retour over zoveel
-  # seconden. De aanvoer zaagt bij draaiende compressor ongeveer elke minuut
-  # 3-4 °C; een enkele meting op het moment van een stap is dan toeval.
-  # 0 = ruwe waarden. Maximaal 200.
-  - platform: template
-    name: "Middeling aanvoer"
-    id: n_avg_window
-    min_value: 0
-    max_value: 200
-    step: 10
-    initial_value: 120
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "s"
-    mode: box
-    icon: mdi:chart-bell-curve
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_avg_window(x);'
-    web_server:
-      sorting_group_id: grp_instellingen
-      sorting_weight: 5
-
-  # Vooruitkijken. De compressor werkt traag door: bij stand 3-4 stijgt de
-  # aanvoer 1-2 °C per minuut, en wachten tot hij boven het setpoint zit is
-  # dan te laat. Met dit aantal minuten wordt de aanvoer beoordeeld zoals hij
-  # verwacht wordt: komt hij er vanzelf, dan niet nog een stand erbij; schiet
-  # hij ruim door, dan eerder een stand terug. Alleen vanaf stand 2. 0 = uit.
-  - platform: template
-    name: "Vooruitkijktijd aanvoer"
-    id: n_lookahead
-    min_value: 0
-    max_value: 5
-    step: 0.5
-    initial_value: 2
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "min"
-    mode: box
-    icon: mdi:chart-timeline-variant
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_lookahead(x);'
-    web_server:
-      sorting_group_id: grp_instellingen
-      sorting_weight: 6
-
-  # Niet opschakelen zolang de aanvoer in de laatste 5 minuten meer dan dit
-  # gestegen is: de vorige stap werkt dan nog door. 0 = uit.
-  - platform: template
-    name: "Opschakelen pas onder stijging"
-    id: n_rise_limit
-    min_value: 0
-    max_value: 5
-    step: 0.1
-    initial_value: 1.0
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "°C/5min"
-    mode: box
-    icon: mdi:chart-line-variant
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_rise_limit(x);'
-    web_server:
-      sorting_group_id: grp_instellingen
-      sorting_weight: 7
-
-  # Het doel schuift hooguit zoveel °C per minuut naar MEER vraag toe; minder
-  # vraag gaat direct. Zonder dit duwt een sprong van 5 °C in het setpoint de
-  # unit meteen naar stand 3-4, en schiet de aanvoer door. 0 = uit.
-  - platform: template
-    name: "Setpoint-oploop per minuut"
-    id: n_sp_slew
-    min_value: 0
-    max_value: 5
-    step: 0.5
-    initial_value: 1
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "°C/min"
-    mode: box
-    icon: mdi:slope-uphill
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_setpoint_slew(x);'
-    web_server:
-      sorting_group_id: grp_instellingen
-      sorting_weight: 8
-
-  # Handmatige override: zet zelf de stand (werkt alleen in modus "handmatig").
-  - platform: template
-    name: "Handmatige stand"
-    id: n_manual_stand
-    min_value: 0
-    max_value: 10
-    step: 1
-    initial_value: 1
-    mode: slider
-    icon: mdi:gauge
-    optimistic: true
-    # De noodrem gaat voor.
-    on_value:
-      then:
-        - lambda: |-
-            if (!id(g_noodrem)) id(wp)->set_manual_stand((int) x);
-    web_server:
-      sorting_group_id: grp_wp
-      sorting_weight: 4
-
-  # Hoe snel de regeling mag bijsturen: maximaal ±1 stand per interval.
-  # Lang (120s) = rustig, compressorvriendelijk bij verwarmen.
-  # Kort (30-45s) = kordaat, handig bij koelen waar de traagheid je tegenwerkt.
-  - platform: template
-    name: "Stap-interval"
-    id: n_step_interval
-    min_value: 10
-    max_value: 600
-    step: 5
-    initial_value: 120
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "s"
-    mode: box
-    icon: mdi:timer-cog-outline
-    entity_category: config
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_step_interval((uint32_t) (x * 1000));'
-    web_server:
-      sorting_group_id: grp_instellingen
       sorting_weight: 2
 
   # Een plafond op de STAND, niet op de temperatuur. Handig om de unit stiller
@@ -1383,23 +681,9 @@ number:
   #
   # Het plafond is hier niet de belangrijkste rem: de tekort-meting hieronder
   # merkt vanzelf wanneer de pomp niet meekomt, ongeacht wat hier staat.
-  - platform: template
-    name: "Maximale aanvoer warmtepomp"
-    id: n_wp_plafond
-    min_value: 20
-    max_value: 60
-    step: 1
-    initial_value: 60
-    optimistic: true
-    restore_value: true
-    unit_of_measurement: "°C"
-    mode: box
-    icon: mdi:thermometer-chevron-up
-    entity_category: config
-    # Ook de bovengrens van het doel in de modi stooklijn en kamertemperatuur.
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_supply_max(x);'
+  # De rest van dit veld staat in wp-kern.yaml; hier alleen zijn plek op de
+  # webpagina, onder het bijstookbeleid.
+  - id: !extend n_wp_plafond
     web_server:
       sorting_group_id: grp_beleid
       sorting_weight: 10
@@ -1553,29 +837,6 @@ number:
       sorting_weight: 5
 
 select:
-  # Wat er gebeurt als de kamer warm genoeg is (alleen modus kamertemperatuur,
-  # en alleen met "Uit als de kamer warm is" aan):
-  #   uit       uit boven doel + "uit boven doel", weer aan onder doel - "aan onder doel".
-  #   minimaal  boven doel + "uit boven doel" op stand 1 blijven draaien; pas uit
-  #             boven doel + 2x "uit boven doel" (minstens doel + 0,5 °C). Weer
-  #             gewoon regelen onder doel - "aan onder doel". Liever doorstoken op
-  #             de laagste stand dan pendelen of lang uit.
-  - platform: template
-    name: "Bij warme kamer"
-    id: sel_warme_kamer
-    options: ["uit", "minimaal"]
-    initial_option: "uit"
-    optimistic: true
-    restore_value: true
-    entity_category: config
-    icon: mdi:home-thermometer-outline
-    on_value:
-      then:
-        - lambda: 'id(wp)->set_room_warm_minimal(x == "minimaal");'
-    web_server:
-      sorting_group_id: grp_stooklijn
-      sorting_weight: 6.05
-
   # Het statuslampje op de voorkant. Automatisch is de nuttigste stand: uit als
   # alles klopt, snel knipperen zonder thermostaat, traag zonder ESP32, vast aan
   # bij een ketelstoring. De rest is handig om te kijken welke LED het is.
@@ -1599,54 +860,7 @@ select:
       sorting_group_id: grp_instellingen
       sorting_weight: 3
 
-  # Waar het aanvoerdoel vandaan komt:
-  #   auto              "Setpoint aanvoer" - met de koppeling aan zet de
-  #                     thermostaat dat (haar aanvoervraag, Data-ID 1).
-  #   stooklijn         uit de buitentemperatuur van de warmtepomp.
-  #   kamertemperatuur  stooklijn + correctie op de kamer: van de
-  #                     OpenTherm-thermostaat, of anders "Kamertemperatuur
-  #                     extern". Zonder verse kamertemperatuur gaat de unit uit.
-  #   handmatig         een vaste stand.
-  # Koelen gebruikt altijd het vaste setpoint.
-  - platform: template
-    name: "Modus"
-    id: sel_modus
-    options: ["auto", "stooklijn", "kamertemperatuur", "handmatig"]
-    initial_option: "auto"
-    optimistic: true
-    restore_value: true
-    icon: mdi:refresh-auto
-    on_value:
-      then:
-        - lambda: |-
-            using esphome::chofu_wp::ChofuWP;
-            if (x == "stooklijn") id(wp)->set_mode(ChofuWP::MODE_CURVE);
-            else if (x == "kamertemperatuur") id(wp)->set_mode(ChofuWP::MODE_ROOM);
-            else if (x == "handmatig") id(wp)->set_mode(ChofuWP::MODE_MANUAL);
-            else id(wp)->set_mode(ChofuWP::MODE_AUTO);
-    web_server:
-      sorting_group_id: grp_wp
-      sorting_weight: 2
-
 switch:
-  # Kamertemperatuur: unit uit zodra de kamer 0,2 °C boven het doel komt, weer aan
-  # als hij 0,2 °C eronder zakt (of eerst minimaal, zie "Bij warme kamer"). Uit =
-  # de stooklijn blijft altijd gelden en alleen de kamerinvloed schuift hem op
-  # (zoals een Anna). Standaard aan; een bewaarde stand blijft gewoon staan.
-  - platform: template
-    name: "Uit als de kamer warm is"
-    optimistic: true
-    restore_mode: RESTORE_DEFAULT_ON
-    entity_category: config
-    icon: mdi:home-thermometer
-    turn_on_action:
-      - lambda: 'id(wp)->set_room_off_when_warm(true);'
-    turn_off_action:
-      - lambda: 'id(wp)->set_room_off_when_warm(false);'
-    web_server:
-      sorting_group_id: grp_stooklijn
-      sorting_weight: 6
-
   # Master aan/uit, en met de koppeling aan een VRIJGAVE.
   #
   # Koppeling uit: aan = draaien, uit = stil. Zoals altijd.
@@ -1671,30 +885,6 @@ switch:
     web_server:
       sorting_group_id: grp_wp
       sorting_weight: 3
-
-  # Koelbedrijf: data2 byte 4 wordt 0x02 in plaats van 0x01. Op het forum stond
-  # dit als onbevestigd en Atlantic zelf heeft het nooit gecommandeerd - in de
-  # hele originele flash komt alleen 0x00 en 0x01 voor. Op deze hardware
-  # aantoonbaar werkend: de compressor start en de aanvoer zakt onder de retour.
-  #
-  # Staat na een herstart altijd weer op verwarmen; koelen is een bewuste keuze.
-  #
-  # LET OP: een CV-systeem is zelden geïsoleerd tegen koud water. Onder het
-  # dauwpunt gaan leidingen en radiatoren condenseren. Houd het setpoint boven
-  # het BINNEN-dauwpunt, niet het buitendauwpunt - vuistregel ~17 °C.
-  - platform: template
-    name: "Koelen"
-    optimistic: true
-    restore_mode: ALWAYS_OFF
-    entity_category: config
-    icon: mdi:snowflake
-    turn_on_action:
-      - lambda: 'id(wp)->set_cooling(true);'
-    turn_off_action:
-      - lambda: 'id(wp)->set_cooling(false);'
-    web_server:
-      sorting_group_id: grp_instellingen
-      sorting_weight: 1
 
   # Diagnose: zet de ruwe FRAME-hexlog aan/uit (standaard uit). Handig bij
   # sleutelen aan de bekabeling; laat 'm normaal uit voor een schone log.
@@ -1911,215 +1101,11 @@ switch:
   #   turn_off_action:
   #     - lambda: 'id(otlink)->set_relay(false);'
 
-button:
-  # Wist de opgeslagen wifi en alle instellingen en herstart. Daarna start hij
-  # met de eigen hotspot, zoals nieuw. Handig voor je hem doorgeeft.
-  - platform: factory_reset
-    name: "Fabrieksinstellingen"
-    entity_category: config
-    icon: mdi:restore-alert
-    web_server:
-      sorting_group_id: grp_systeem
-      sorting_weight: 30
-
-  - platform: restart
-    name: "Restart ${friendly_name}"
-    web_server:
-      sorting_group_id: grp_systeem
-      sorting_weight: 1
-
 # ═══════════════════════════════════════════════════════════════
 #  UITLEZEN
 # ═══════════════════════════════════════════════════════════════
 
 sensor:
-  # ── Extra waarden uit de buitenunit (byte-map van WackoH, Tweakers en GitHub issue #1) ──
-  - platform: template
-    name: "Compressorfrequentie"
-    lambda: 'return id(wp)->get_freq();'
-    update_interval: 10s
-    unit_of_measurement: "Hz"
-    state_class: measurement
-    accuracy_decimals: 1
-    icon: mdi:sine-wave
-    web_server:
-      sorting_group_id: grp_diag
-      sorting_weight: 40
-
-  - platform: template
-    name: "Stroom buitenunit"
-    lambda: 'return id(wp)->get_current();'
-    update_interval: 10s
-    unit_of_measurement: "A"
-    state_class: measurement
-    accuracy_decimals: 1
-    icon: mdi:current-ac
-    web_server:
-      sorting_group_id: grp_diag
-      sorting_weight: 41
-
-  - platform: template
-    name: "Ventilatortoerental"
-    lambda: 'return id(wp)->get_fan_rpm();'
-    update_interval: 10s
-    unit_of_measurement: "rpm"
-    state_class: measurement
-    accuracy_decimals: 0
-    icon: mdi:fan
-    web_server:
-      sorting_group_id: grp_diag
-      sorting_weight: 42
-
-  - platform: template
-    name: "Ventilator-setpoint"
-    lambda: 'return id(wp)->get_fan_set_rpm();'
-    update_interval: 10s
-    unit_of_measurement: "rpm"
-    state_class: measurement
-    accuracy_decimals: 0
-    icon: mdi:fan-auto
-    web_server:
-      sorting_group_id: grp_diag
-      sorting_weight: 43
-
-  - platform: template
-    name: "Expansieventiel opening"
-    lambda: 'return id(wp)->get_eev();'
-    update_interval: 10s
-    unit_of_measurement: "pulsen"
-    state_class: measurement
-    accuracy_decimals: 0
-    icon: mdi:valve
-    web_server:
-      sorting_group_id: grp_diag
-      sorting_weight: 44
-
-  - platform: template
-    name: "Ontdooitemperatuur"
-    lambda: 'return id(wp)->get_t_defrost();'
-    update_interval: 10s
-    unit_of_measurement: "°C"
-    state_class: measurement
-    accuracy_decimals: 1
-    icon: mdi:snowflake-thermometer
-    web_server:
-      sorting_group_id: grp_diag
-      sorting_weight: 45
-
-  - platform: template
-    name: "Zuigtemperatuur"
-    lambda: 'return id(wp)->get_t_suction();'
-    update_interval: 10s
-    unit_of_measurement: "°C"
-    state_class: measurement
-    accuracy_decimals: 1
-    icon: mdi:thermometer-low
-    web_server:
-      sorting_group_id: grp_diag
-      sorting_weight: 46
-
-  - platform: template
-    name: "Persgastemperatuur"
-    lambda: 'return id(wp)->get_t_discharge();'
-    update_interval: 10s
-    unit_of_measurement: "°C"
-    state_class: measurement
-    accuracy_decimals: 0
-    icon: mdi:thermometer-high
-    web_server:
-      sorting_group_id: grp_diag
-      sorting_weight: 47
-
-  - platform: template
-    name: "Watertemperatuur waterzijde"
-    lambda: 'return id(wp)->get_t_water();'
-    update_interval: 10s
-    unit_of_measurement: "°C"
-    state_class: measurement
-    accuracy_decimals: 1
-    icon: mdi:coolant-temperature
-    web_server:
-      sorting_group_id: grp_diag
-      sorting_weight: 48
-
-  - platform: template
-    name: "Statusbyte buitenunit (ID3 byte 8)"
-    lambda: |-
-      const int v = id(wp)->get_status8();
-      if (v < 0) return {};
-      return (float) v;
-    update_interval: 10s
-    accuracy_decimals: 0
-    icon: mdi:numeric
-    entity_category: diagnostic
-    web_server:
-      sorting_group_id: grp_diag
-      sorting_weight: 60
-
-  # ── Regeling ──
-  - platform: template
-    name: "Doel aanvoer"
-    lambda: 'return id(wp)->get_effective_setpoint();'  # NaN = geen vraag
-    update_interval: 10s
-    unit_of_measurement: "°C"
-    device_class: temperature
-    state_class: measurement
-    accuracy_decimals: 1
-    icon: mdi:target
-    web_server:
-      sorting_group_id: grp_wp
-      sorting_weight: 2
-
-  # ── Stooklijn en thermostaat ──
-  - platform: template
-    name: "Stooklijn aanvoer"
-    lambda: 'return id(wp)->get_curve_supply();'
-    update_interval: 60s
-    unit_of_measurement: "°C"
-    device_class: temperature
-    state_class: measurement
-    accuracy_decimals: 1
-    icon: mdi:chart-line
-    web_server:
-      sorting_group_id: grp_stooklijn
-      sorting_weight: 9
-
-  - platform: template
-    name: "Aanvoer"
-    lambda: 'return id(wp)->get_supply();'
-    update_interval: 10s
-    unit_of_measurement: "°C"
-    device_class: temperature
-    state_class: measurement
-    accuracy_decimals: 1
-    web_server:
-      sorting_group_id: grp_wp
-      sorting_weight: 5
-
-  - platform: template
-    name: "Retour"
-    lambda: 'return id(wp)->get_return();'
-    update_interval: 10s
-    unit_of_measurement: "°C"
-    device_class: temperature
-    state_class: measurement
-    accuracy_decimals: 1
-    web_server:
-      sorting_group_id: grp_wp
-      sorting_weight: 6
-
-  - platform: template
-    name: "Buiten"
-    lambda: 'return id(wp)->get_outside();'
-    update_interval: 10s
-    unit_of_measurement: "°C"
-    device_class: temperature
-    state_class: measurement
-    accuracy_decimals: 1
-    web_server:
-      sorting_group_id: grp_wp
-      sorting_weight: 8
-
   - platform: template
     name: "Delta T"
     lambda: 'return id(wp)->get_delta_t();'
@@ -2132,41 +1118,7 @@ sensor:
       sorting_group_id: grp_wp
       sorting_weight: 7
 
-  - platform: template
-    name: "Stand"
-    lambda: 'return id(wp)->get_stand();'
-    update_interval: 10s
-    accuracy_decimals: 0
-    icon: mdi:gauge
-    web_server:
-      sorting_group_id: grp_wp
-      sorting_weight: 9
-
-  - platform: template
-    name: "Vermogen"
-    lambda: 'return id(wp)->get_power();'   # Echt vermogen uit de WP (25.6 W/stap)
-    update_interval: 10s
-    unit_of_measurement: "W"
-    device_class: power
-    state_class: measurement
-    accuracy_decimals: 0
-    web_server:
-      sorting_group_id: grp_wp
-      sorting_weight: 10
-
-  - platform: template
-    name: "Compressor"
-    lambda: 'return id(wp)->get_wp_speed();'  # Speed setpoint zoals WP rapporteert
-    update_interval: 10s
-    state_class: measurement
-    accuracy_decimals: 0
-    icon: mdi:sine-wave
-    web_server:
-      sorting_group_id: grp_wp
-      sorting_weight: 11
-
   # ── Thermostaat en CV-ketel, via de AVR-brug ──
-
   - platform: template
     name: "Kamertemperatuur"
     lambda: 'return id(otlink)->get_room_temp();'
@@ -2372,60 +1324,7 @@ sensor:
       sorting_group_id: grp_diag
       sorting_weight: 3
 
-  # ── Diagnostiek ──
-  - platform: uptime
-    name: ${name} Uptime
-    web_server:
-      sorting_group_id: grp_systeem
-      sorting_weight: 2
-  - platform: wifi_signal
-    name: ${name} WiFi Signal
-    update_interval: 120s
-    web_server:
-      sorting_group_id: grp_systeem
-      sorting_weight: 3
-
 binary_sensor:
-  - platform: template
-    name: "Noodrem aanvoer actief"
-    lambda: 'return id(g_noodrem);'
-    icon: mdi:thermometer-alert
-    web_server:
-      sorting_group_id: grp_diag
-      sorting_weight: 90
-
-  # ── Extra statussen uit de buitenunit (byte-map van WackoH) ──
-  - platform: template
-    name: "Ontdooien actief"
-    lambda: |-
-      const int v = id(wp)->get_defrost_flag();
-      if (v < 0) return {};
-      return v != 0;
-    icon: mdi:snowflake-melt
-    web_server:
-      sorting_group_id: grp_diag
-      sorting_weight: 50
-
-  - platform: template
-    name: "Ontdooien volgens ID3"
-    lambda: |-
-      const int v = id(wp)->get_status8();
-      if (v < 0) return {};
-      return (v & 0x01) != 0;
-    icon: mdi:snowflake-melt
-    web_server:
-      sorting_group_id: grp_diag
-      sorting_weight: 61
-
-  - platform: template
-    name: "Kamertemperatuur ontvangen"
-    lambda: 'return id(wp)->get_room_fresh();'
-    device_class: connectivity
-    entity_category: diagnostic
-    web_server:
-      sorting_group_id: grp_stooklijn
-      sorting_weight: 3
-
   # ── Front van de controlbox ──
   # Voorheen las IC1 de CV-only-schakelaar (voetpen 23) en de testknop
   # (voetpen 24). Sluit je die pennen aan op GPIO25 en GPIO22, dan zie je ze
@@ -2463,58 +1362,7 @@ binary_sensor:
       sorting_group_id: grp_diag
       sorting_weight: 21
 
-  - platform: template
-    name: "Actief"
-    lambda: 'return id(wp)->get_running();'
-    device_class: running
-    web_server:
-      sorting_group_id: grp_wp
-      sorting_weight: 12
-
-  # Ontdooien - afgeleid, niet uit het protocol.
-  #
-  # De byte die we er eerder voor gebruikten (ID1 idx4) bleek gewoon een
-  # bedrijfsstatus: 0x01 zodra de unit draait. Die is dus onbruikbaar, en de
-  # echte defrost-byte hebben we nog niet gevonden.
-  #
-  # Nodig is hij ook niet. Bij ontdooien keert de vierwegklep om en wordt de
-  # platenwisselaar de verdamper: de unit haalt dan warmte UIT het water in
-  # plaats van erin te stoppen. De aanvoer zakt daarmee onder de retour, en dat
-  # is een toestand die verder nergens voorkomt.
-  #
-  # Twee dingen houden hem eerlijk. In KOELBEDRIJF is een negatieve delta juist
-  # normaal - maar dan is het buitenblok de condensor, staat het warm en valt er
-  # niets te ontdooien, dus onderdrukken we de meting gewoon. En de 30 seconden
-  # vertraging vangen de mengtransiënt op die je vlak na uitschakelen ziet: daar
-  # tikte de delta kort aan -0,3 zonder dat er iets omkeerde.
-  - platform: template
-    name: "Ontdooien"
-    id: bs_ontdooien
-    device_class: running
-    icon: mdi:snowflake-melt
-    lambda: |-
-      if (id(wp)->get_cooling()) return false;
-      const float dt = id(wp)->get_delta_t();
-      if (std::isnan(dt)) return false;
-      return dt < -1.0f;
-    filters:
-      - delayed_on: 30s
-      - delayed_off: 60s
-    web_server:
-      sorting_group_id: grp_wp
-      sorting_weight: 13
-
-  - platform: template
-    name: "Communicatie"
-    lambda: 'return id(wp)->get_comm_ok();'
-    device_class: connectivity
-    entity_category: diagnostic
-    web_server:
-      sorting_group_id: grp_diag
-      sorting_weight: 4
-
   # ── Thermostaat en CV-ketel ──
-
   - platform: template
     name: "Warmtevraag thermostaat"
     lambda: 'return id(otlink)->get_ch_demand();'
@@ -2581,7 +1429,6 @@ binary_sensor:
   # ongewijzigd doorgeven en blijft het huis warm - maar dan weet je het.
 
   # De stand van K3 ("Ketel aan-uit-contact (K3)") staat in avr-brug-v1/v2.yaml.
-
   - platform: template
     name: "Noodbrug aangetrokken"
     lambda: 'return id(otlink)->get_relay_active();'
@@ -2627,16 +1474,6 @@ text_sensor:
     web_server:
       sorting_group_id: grp_diag
       sorting_weight: 1
-  # Waarom de regeling doet wat hij doet: "stooklijn", "boven de stookgrens",
-  # "kamertemperatuur ontbreekt of is verlopen - unit uit", enz.
-  - platform: template
-    name: "Regeling"
-    lambda: 'return std::string(id(wp)->get_reason());'
-    update_interval: 10s
-    icon: mdi:information-outline
-    web_server:
-      sorting_group_id: grp_wp
-      sorting_weight: 3
 
   # Waarom de ketel staat waar hij staat. Zonder dit veld is het bijstookbeleid
   # een zwarte doos die af en toe je ketel aanzet.
@@ -2674,13 +1511,3 @@ text_sensor:
     web_server:
       sorting_group_id: grp_diag
       sorting_weight: 7
-
-  - platform: version
-    name: ${name} ESPHome Version
-  - platform: wifi_info
-    ip_address:
-      name: ${name} IP
-    ssid:
-      name: ${name} SSID
-    bssid:
-      name: ${name} BSSID

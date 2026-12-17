@@ -101,6 +101,9 @@ Gebruik de minimale opzet door hem over `aurea-wp.yaml` heen te kopiëren:
 cp aurea-wp-minimaal.yaml.example aurea-wp.yaml
 ```
 
+Het warmtepompdeel staat in [`wp-kern.yaml`](wp-kern.yaml). Beide opzetten laden dat bestand, dus laat het naast
+`aurea-wp.yaml` staan.
+
 **Handig om mee te beginnen.** Daarmee heb je de warmtepomp compleet in Home
 Assistant en weet je zeker dat je bedrading klopt, vóórdat je een chip gaat
 branden. Het is ook waar je op terugvalt als er iets mis is met de brug: de
@@ -515,7 +518,8 @@ Zonder Home Assistant gaat het met een HTTP-POST, zie
 [Gebruik je dit zonder Home Assistant?](#gebruik-je-dit-zonder-home-assistant).
 
 Overige vaste grenzen (`dt_low`, `setpoint_min/max`, `cooling_min_supply`) staan
-als opties in `aurea-wp.yaml` onder `chofu_wp:`.
+als voorbeeld in `wp-kern.yaml`. Zet wat je wilt aanpassen in je eigen yaml onder
+`chofu_wp:`; ESPHome voegt het samen.
 
 ## Entiteiten
 
@@ -572,6 +576,7 @@ KiCad-bestanden zijn er niet; teken ze gerust zelf na.
 ```
 aurea-wp-666/
 ├── aurea-wp.yaml                    volledige opzet: warmtepomp + brug
+├── wp-kern.yaml                     het warmtepompdeel van beide opzetten (wordt automatisch geladen)
 ├── avr-brug-v1.yaml                 het stuk van aurea-wp.yaml dat bij AVR v1 hoort (wordt automatisch geladen)
 ├── avr-brug-v2.yaml                 idem voor AVR v2
 ├── aurea-wp-minimaal.yaml.example   alleen de warmtepomp, IC2-voet leeg
@@ -641,15 +646,17 @@ repo gehaald, dus alles kan in de webinterface.
        components: [chofu_wp, aurea_link, aurea_link2, aurea_link_org]
 
    packages:
-     avr_brug:
+     aurea:
        url: https://github.com/Aapjedotinfo/atlantic-aurea-esphome
        ref: main
        files:
+         - wp-kern.yaml
          - avr-brug-v${avr_versie}.yaml
    ```
 
    Zet ook `avr_versie` bovenin op `"1"`, `"2"` of `"org"` (zie *Kies je opzet*).
-   Bij de minimale opzet mogen `aurea_link`, `aurea_link2`, `aurea_link_org` en het `packages`-blok weg.
+   Bij de minimale opzet mogen `aurea_link`, `aurea_link2`, `aurea_link_org` en de regel met `avr-brug-v...` weg;
+   `wp-kern.yaml` blijft staan.
 
 3. Menu rechtsboven → **Secrets** → `wifi_ssid`, `wifi_password`,
    `fallback_password` en `api_encryption` toevoegen.
@@ -664,7 +671,8 @@ repo gehaald, dus alles kan in de webinterface.
 > dus niet erbinnen) en bij `packages` (naast `files:`), anders bouwt hij door op de
 > oude kopie.
 
-Liever tóch lokale bestanden in de addon? Zet dan de yaml van je keuze in
+Liever tóch lokale bestanden in de addon? Zet dan de yaml van je keuze en
+`wp-kern.yaml` (bij de volledige opzet ook `avr-brug-v1.yaml`, `-v2.yaml` of `-vorg.yaml`) in
 `/config/esphome/` en de mappen `components/chofu_wp/` en
 `components/aurea_link/` in `/config/esphome/components/`; het
 `external_components`-blok blijft dan ongewijzigd, want `path: components` is
