@@ -25,6 +25,11 @@ substitutions:
   # org_alleen_luisteren: "true"
   name: "aurea-wp"
   friendly_name: Aurea Warmtepomp
+  # Kamertemperatuur en kamerdoel van de thermostaat (Data-ID 24 en 16) uit het rauwe OpenTherm-bericht, dus op
+  # 1/256 graad. De AVR kapt ze in zijn statusbericht af op tienden (20,19 wordt 20,1); die waarde is de terugval
+  # als het rauwe bericht langer dan 120 s wegblijft. Werkt met elke AVR-firmware, opnieuw branden hoeft niet.
+  ot_kamertemp: "([&]() { const float k = id(otlink)->get_ot(24, ${ot_ns}::OT_FROM_STAT); return std::isnan(k) ? id(otlink)->get_room_temp() : k; })()"
+  ot_kamerdoel: "([&]() { const float k = id(otlink)->get_ot(16, ${ot_ns}::OT_FROM_STAT); return std::isnan(k) ? id(otlink)->get_room_setpoint() : k; })()"
 
 esphome:
   name: ${name}
@@ -133,8 +138,8 @@ interval:
   - interval: 30s
     then:
       - lambda: |-
-          const float kamer = id(otlink)->get_room_temp();
-          const float doel  = id(otlink)->get_room_setpoint();
+          const float kamer = ${ot_kamertemp};
+          const float doel  = ${ot_kamerdoel};
           if (${thermo_ok} && !std::isnan(kamer)) {
             id(wp)->set_room_temp(kamer);
             if (!std::isnan(doel)) id(wp)->set_room_target(doel);
@@ -331,9 +336,10 @@ interval:
           // Dus net als bij bijspringen: het bijstooksetpoint, of de vraag van
           // de thermostaat als die hoger ligt, met de CV-vlag door.
           // Zonder kamer van de thermostaat: die uit het externe veld.
-          const bool  ot_kamer = !std::isnan(id(otlink)->get_room_temp());
-          const float kamer   = ot_kamer ? id(otlink)->get_room_temp() : id(wp)->get_room_temp();
-          const float gewenst = ot_kamer ? id(otlink)->get_room_setpoint() : id(n_room_target)->state;
+          const float kamer_stat = ${ot_kamertemp};
+          const bool  ot_kamer = !std::isnan(kamer_stat);
+          const float kamer   = ot_kamer ? kamer_stat : id(wp)->get_room_temp();
+          const float gewenst = ot_kamer ? ${ot_kamerdoel} : id(n_room_target)->state;
           const bool  kamer_zakt = !std::isnan(kamer) && !std::isnan(gewenst) &&
                                    kamer < gewenst - 1.0f;
           if (id(sw_vangnet)->state && kamer_zakt && id(g_tekort_s) >= 2 * wacht_s) {
@@ -517,7 +523,7 @@ number:
     id: n_room_temp
     min_value: -10
     max_value: 40
-    step: 0.1
+    step: 0.01
     unit_of_measurement: "°C"
     mode: box
     icon: mdi:home-thermometer
@@ -525,7 +531,7 @@ number:
     # en een kamer die gelijk blijft moet ook als vers tellen.
     set_action:
       - lambda: |-
-          if (!(${thermo_ok} && !std::isnan(id(otlink)->get_room_temp())))
+          if (!(${thermo_ok} && !std::isnan(${ot_kamertemp})))
             id(wp)->set_room_temp(x);
           id(n_room_temp)->publish_state(x);
     web_server:
@@ -1121,19 +1127,19 @@ sensor:
   # ── Thermostaat en CV-ketel, via de AVR-brug ──
   - platform: template
     name: "Kamertemperatuur"
-    lambda: 'return id(otlink)->get_room_temp();'
+    lambda: 'return ${ot_kamertemp};'
     update_interval: 10s
     unit_of_measurement: "°C"
     device_class: temperature
     state_class: measurement
-    accuracy_decimals: 1
+    accuracy_decimals: 2
     web_server:
       sorting_group_id: grp_thermostaat
       sorting_weight: 1
 
   - platform: template
     name: "Gewenste kamertemperatuur"
-    lambda: 'return id(otlink)->get_room_setpoint();'
+    lambda: 'return ${ot_kamerdoel};'
     update_interval: 10s
     unit_of_measurement: "°C"
     device_class: temperature
