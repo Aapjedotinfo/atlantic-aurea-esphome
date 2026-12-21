@@ -83,7 +83,35 @@ aurea_link2:
       naam: buiten_naar_thermostaat
       standaard: doorgeven
       actief: false          # de schakelaar zet hem aan
+    # Warmtepomp aan de thermostaat melden (Data-ID 0, slavestatus). Met de bijstook geblokkeerd stookt de ketel niet, dus
+    # meldt hij "CV uit, geen vlam" en ziet de thermostaat (Anna e.d.) nooit dat er verwarmd wordt. Zolang de warmtepomp
+    # draait en de thermostaat warmte vraagt, zetten wij in het ketelantwoord bit 1 (CV-modus) aan, en met de keuze
+    # "CV-modus + vlam" ook bit 3 (vlam). Sommige thermostaten (Plugwise) tonen "verwarmen" pas bij een vlam; de prijs is dat
+    # de vlam op de thermostaat dan niet meer alleen "ketel brandt" betekent. Wat de ketel zelf meldt (storing, tapwater,
+    # zijn eigen vlam) blijft staan. Lukt het niet binnen de deadline, dan gaat het ketelantwoord ongewijzigd door.
+    # In te stellen met de keuze "Warmtepomp aan thermostaat melden als".
+    - id: 0
+      richting: "K>T"
+      modus: vraag
+      naam: wp_status_naar_thermostaat
+      standaard: doorgeven
+      actief: false          # de keuze zet hem aan
   on_vraag:
+    - data_id: 0
+      richting: "K>T"
+      then:
+        - lambda: |-
+            const bool type_read_ack = ((frame >> 28) & 0x07) == 4;
+            const bool levert = id(otlink)->get_ch_demand() && id(wp)->get_running() && !id(wp)->get_cooling();
+            if (!type_read_ack || !levert) {
+              id(otlink)->antwoord_doorgeven();
+            } else {
+              // Bit 1 = CV-modus; bit 3 = vlam alleen met de keuze "CV-modus + vlam" (index 2).
+              const auto keuze = id(sel_wp_status_thermo)->active_index();
+              const bool vlam = keuze.has_value() && *keuze == 2;
+              const uint32_t nieuw = (frame & 0x7FFFFFFFUL) | 0x02UL | (vlam ? 0x08UL : 0UL);
+              id(otlink)->antwoord_vervangen_frame(esphome::aurea_link2::met_pariteit(nieuw));
+            }
     - data_id: 27
       richting: "K>T"
       then:
@@ -154,6 +182,28 @@ interval:
           ESP_LOGW("polariteit", "Thermostaat loopt vast (%d ID's gezien): polariteit omgedraaid (poging %d)", delta, id(g_pol_poging));
           if (nu) id(sw_tx_inv_test)->turn_off(); else id(sw_tx_inv_test)->turn_on();
           id(g_pol_t0) = 0;
+
+select:
+  # Warmtepomp aan de thermostaat melden (Data-ID 0), zolang de warmtepomp draait en de thermostaat warmte vraagt, ook als
+  # de ketel geblokkeerd is:
+  #   uit              ketelantwoord ongewijzigd
+  #   CV-modus         de thermostaat ziet "CV actief"; de vlam blijft van de ketel
+  #   CV-modus + vlam  ook de vlam aan; nodig als de thermostaat (bv. Plugwise) alleen bij een vlam "verwarmen" toont
+  - platform: template
+    name: "Warmtepomp aan thermostaat melden als"
+    id: sel_wp_status_thermo
+    options: ["uit", "CV-modus", "CV-modus + vlam"]
+    initial_option: "CV-modus"
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    icon: mdi:heat-wave
+    on_value:
+      then:
+        - lambda: 'id(otlink)->set_regel_actief("wp_status_naar_thermostaat", x != "uit");'
+    web_server:
+      sorting_group_id: grp_instellingen
+      sorting_weight: 89
 
 switch:
   # Buitentemperatuur van de warmtepomp aan de thermostaat doorgeven (Data-ID 27). Standaard uit.
