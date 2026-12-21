@@ -45,7 +45,7 @@ geeft alleen twee setpoints door; een eigen AVR geeft elk frame door aan de ESP3
 | Bijstook op een gekozen ketelsetpoint | — | — | ✅ | ✅ |
 | Warmtepomptemperaturen aan de thermostaat tonen | — | ✅ | ✅ | ✅ |
 | Buitentemperatuur aan de thermostaat | — | — | — | ✅ |
-| Thermostaat toont "verwarmen" (zonder vlam) als de warmtepomp draait (schakelaar "Warmtepomp aan thermostaat melden") | — | — | — | ✅ |
+| Thermostaat toont "verwarmen" als de warmtepomp draait, met of zonder vlam (keuze "Warmtepomp aan thermostaat melden als") | — | — | — | ✅ |
 | Ketelpolariteit instelbaar (schakelaars "Ketel leesrichting/zendpolariteit omkeren", "Kanalen verwisselen") en ketel-diagnose | — | — (staat vast in de originele IC2) | ✅ | ✅ |
 | Aan/uit-ketel op het contact van K3 (schakelaar "Ketel aan-uit-contact") | — | ✅ met dipswitch 2 OFF, geen terugmelding | ✅ (ketelklemmen krijgen nog OpenTherm, onschuldig) | ✅ geen OpenTherm naar de ketel |
 | Noodbrug als de ESP32 wegvalt | — | ✅ (240 s) | ✅ | ✅ |
